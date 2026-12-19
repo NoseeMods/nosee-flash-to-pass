@@ -6,7 +6,7 @@
 A GTA VI mod that gives the fast lane some manners.</p>
 
 <p align="center">
-<img alt="Version 6.3" src="https://img.shields.io/badge/version-6.3-e286d2?style=for-the-badge">
+<img alt="Version 6.4" src="https://img.shields.io/badge/version-6.4-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
 <img alt="Single player" src="https://img.shields.io/badge/single_player-only-32194c?style=for-the-badge">
@@ -89,13 +89,21 @@ your VISE folder
 
 ## Settings
 
-The mod works right away with everything on. The settings menu, **Nosee Menu**, is a separate mod and will be released later. It adds an on/off switch for each part, a choice of keys, and English or Turkish.
+The mod works right away. To set it up in detail, install **[Nosee Mod Menu](https://github.com/NoseeMods/nosee-mod-menu)** ([download](https://github.com/NoseeMods/nosee-mod-menu/releases/latest)) and press **Delete** in the game. It has 36 settings for this mod:
 
-Until then you can change the key in `scripts\nosee_flash_to_pass.luau`: in the line that starts with `local set =`, change the number in `key = 1`.
+| Page | What you can set |
+|---|---|
+| Flash to Pass | On or off, any key you like, reset to defaults |
+| Making way | With or without a flash, from which speed, how far ahead, how many cars, how fast they change lanes |
+| Drivers | Sports cars, stubborn and angry drivers, how long they race, whether drivers flash at each other |
+| Behind you | Who flashes at you, how patient they are, horn and shouting |
+| Police | Whether they answer, how often they show lights and siren |
+| People | Stepping aside, talking back, the chance of a fight |
+| Lights and sound | Number and length of the blinks, click sound |
 
-| Number | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|---|---|---|---|---|---|---|---|---|
-| Key | B | V | X | K | J | L | Caps Lock | Mouse 5 |
+Every part has its own switch, so you can turn off what you do not want: cars making way, racing drivers, drivers behind you, the police or the people on foot.
+
+Without the menu you can change the key by hand: open `scripts\nosee_flash_to_pass.luau`, find the line with `id = "key"` and change the letter in `value = "B"`.
 
 ## FAQ
 

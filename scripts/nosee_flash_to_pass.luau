@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.3 (nosee_flash_to_pass.luau): flash the headlights with B while driving.
+-- Nosee Flash to Pass 6.4 (nosee_flash_to_pass.luau): flash the headlights with B while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -22,36 +22,118 @@
 --
 -- The lines are the game's: a ped is asked for a kind of line ("context"). A voice that lacks it stays silent,
 -- so a short list is tried in order. Mission characters, police, the dead and the fighting are left alone.
--- Settings: Nosee Menu (scripts\nosee_menu.luau), if installed. Without it the defaults below are used.
+-- Settings: Nosee Mod Menu (scripts\nosee_mod_menu.luau), if installed. Without it the defaults below are used.
 --
 -- Written in the subset shared by Luau and plain Lua, so it can be tested outside the game.
 
-local KEYS = { "B", "V", "X", "K", "J", "L", "CAPS", "MOUSE5" } -- to choose from in Nosee Menu
-local KEY = KEYS[1]
-local BLINKS = { 0.12, 0.09, 0.12 } -- seconds: on, off, on
+-- Every setting: what it is without Nosee Mod Menu, and how the menu shows it. `page` is the part of the menu it is on.
+-- `needs` is the setting that switches it off as well. To change one by hand, change its `value`. Key names are those of VISE: "B", "F6", "CAPSLOCK", "MOUSE5", ...
+local SETTINGS = {
+    { id = "on", type = "toggle", value = true, label = { en = "Headlight flash", tr = "Selektör" },
+        help = { en = "Press the key: cars make way, people step back.", tr = "Tuşa basınca öndeki araç yol verir, yaya çekilir." } },
+    { id = "key", type = "key", value = "B", label = { en = "Key", tr = "Tuş" },
+        help = { en = "Press Enter, then the key you want to flash with.", tr = "Enter'a bas, sonra selektör için istediğin tuşa bas." } },
+
+    { page = "way", id = "way", type = "toggle", value = true, label = { en = "Cars make way", tr = "Araçlar yol verir" },
+        help = { en = "Off: nobody moves over for you, flash or no flash.", tr = "Kapalı: selektör yapsan da kimse çekilmez." } },
+    { page = "way", id = "auto", needs = "way", type = "toggle", value = true, label = { en = "Make way by themselves", tr = "Kendiliğinden yol verme" },
+        help = { en = "Some move over when you come up fast.", tr = "Hızlı gelince selektörsüz de çekilirler." } },
+    { page = "way", id = "auto_speed", needs = "auto", type = "slider", value = 72, min = 40, max = 200, step = 4, unit = " km/h", label = { en = "From this speed", tr = "Şu hızdan sonra" },
+        help = { en = "Your speed from which they move over without a flash.", tr = "Selektörsüz çekilmeleri için senin hızın." } },
+    { page = "way", id = "auto_chance", needs = "auto", type = "slider", value = 90, min = 5, max = 100, step = 5, unit = "%", label = { en = "How many do", tr = "Kaçı çekilir" },
+        help = { en = "Share of drivers who move over without a flash.", tr = "Selektörsüz çekilen sürücülerin oranı." } },
+    { page = "way", id = "reach", needs = "way", type = "slider", value = 260, min = 80, max = 260, step = 10, unit = " m", label = { en = "Farthest car", tr = "En uzak araç" },
+        help = { en = "How far ahead you are noticed at high speed.", tr = "Yüksek hızda ne kadar uzaktan fark edilirsin." } },
+    { page = "way", id = "cars", needs = "way", type = "slider", value = 2, min = 1, max = 6, step = 1, label = { en = "Cars per flash", tr = "Selektör başına araç" },
+        help = { en = "How many cars in your lane move over. One more at high speed.", tr = "Şeridindeki kaç araç çekilir. Yüksek hızda bir fazla." } },
+    { page = "way", id = "keep", needs = "way", type = "slider", value = 25, min = 5, max = 60, step = 5, unit = " s", label = { en = "Stay out of your lane", tr = "Şeridine dönmeme" },
+        help = { en = "Seconds they do not come back in front of you.", tr = "Kaç saniye önüne geri girmezler." } },
+    { page = "way", id = "move", needs = "way", type = "slider", value = 2.4, min = 1.8, max = 3.6, step = 0.2, unit = " s", label = { en = "Lane change time", tr = "Şerit değiştirme süresi" },
+        help = { en = "Less is quicker, more is smoother.", tr = "Az olursa çabuk, çok olursa yumuşak geçerler." } },
+    { page = "way", id = "edge", needs = "way", type = "toggle", value = true, label = { en = "Keep right on one lane", tr = "Tek şeritte sağa yanaşma" },
+        help = { en = "On a road with one lane they drift a little to the side.", tr = "Tek şeritli yolda biraz kenara yanaşırlar." } },
+
+    { page = "drivers", id = "races", type = "toggle", value = true, label = { en = "Drivers who race you", tr = "Yarışan sürücüler" },
+        help = { en = "Off: everyone gives way politely, nobody floors it.", tr = "Kapalı: herkes uysalca yol verir, kimse gaza basmaz." } },
+    { page = "drivers", id = "sport", needs = "races", type = "slider", value = 50, min = 0, max = 100, step = 5, unit = "%", label = { en = "Fast cars that race", tr = "Yarışan hızlı araç" },
+        help = { en = "They race you first and give way when you keep up.", tr = "Önce yarışırlar, ayak uydurursan yol verirler." } },
+    { page = "drivers", id = "stubborn", needs = "races", type = "slider", value = 3, min = 0, max = 50, step = 1, unit = "%", label = { en = "Stubborn drivers", tr = "İnatçı sürücü" },
+        help = { en = "They do not want to give way and try to outrun you.", tr = "Yol vermek istemez, senden hızlı gitmeye çalışırlar." } },
+    { page = "drivers", id = "angry", needs = "races", type = "slider", value = 3, min = 0, max = 50, step = 1, unit = "%", label = { en = "Angry drivers", tr = "Kızan sürücü" },
+        help = { en = "Like the stubborn ones, and they shout at you.", tr = "İnatçı gibi davranır, bir de söylenirler." } },
+    { page = "drivers", id = "race", needs = "races", type = "slider", value = 10, min = 4, max = 30, step = 1, unit = " s", label = { en = "How long they race", tr = "Yarışma süresi" },
+        help = { en = "After that they make room, or sooner when you keep up.", tr = "Sonra yol verirler, ayak uydurursan daha erken." } },
+    { page = "drivers", id = "reply", type = "toggle", value = true, label = { en = "Answer with lights or horn", tr = "Far veya kornayla cevap" },
+        help = { en = "Drivers who cannot move over still answer your flash.", tr = "Çekilemeyen sürücü de selektörüne cevap verir." } },
+    { page = "drivers", id = "each", type = "toggle", value = true, label = { en = "Drivers among themselves", tr = "NPC'ler birbirine de" },
+        help = { en = "Who is stuck behind a slow car flashes and honks at it.", tr = "Yavaşa takılan NPC öndekine selektör ve korna yapar." } },
+    { page = "drivers", id = "often", needs = "each", type = "choice", value = 2, options = { { en = "Rarely", tr = "Seyrek" }, { en = "Normal", tr = "Normal" }, { en = "Often", tr = "Sık" } },
+        label = { en = "How often they do", tr = "Ne sıklıkla" }, help = { en = "How often drivers flash at each other.", tr = "NPC'lerin birbirine selektör sıklığı." } },
+
+    { page = "behind", id = "tail", type = "toggle", value = true, label = { en = "Impatient drivers behind", tr = "Arkadaki aceleci sürücü" },
+        help = { en = "Who wants to go faster flashes at you.", tr = "Senden hızlı gitmek isteyen selektör yapar." } },
+    { page = "behind", id = "tail_diff", needs = "tail", type = "slider", value = 11, min = 4, max = 60, step = 1, unit = " km/h", label = { en = "How much faster", tr = "Ne kadar hızlıysa" },
+        help = { en = "They only bother you when they want to go this much faster.", tr = "Senden bu kadar hızlı gitmek isteyen rahatsız eder." } },
+    { page = "behind", id = "tail_wait", needs = "tail", type = "slider", value = 2, min = 0.5, max = 10, step = 0.5, unit = " s", label = { en = "Patience", tr = "Sabır" },
+        help = { en = "Seconds behind you before the first flash.", tr = "İlk selektöre kadar arkanda bekledikleri süre." } },
+    { page = "behind", id = "tail_horn", needs = "tail", type = "toggle", value = true, label = { en = "They honk", tr = "Korna çalarlar" },
+        help = { en = "When flashing does not help.", tr = "Selektör işe yaramayınca." } },
+    { page = "behind", id = "tail_talk", needs = "tail", type = "toggle", value = true, label = { en = "They shout at you", tr = "Cam açıp söylenirler" },
+        help = { en = "Window down and a few words, when nothing else helped.", tr = "Hiçbiri işe yaramazsa camı açıp söz atarlar." } },
+
+    { page = "police", id = "police", type = "toggle", value = true, label = { en = "Police interaction", tr = "Polis etkileşimi" },
+        help = { en = "Off: the mod leaves the police alone altogether.", tr = "Kapalı: mod polislere hiç karışmaz." } },
+    { page = "police", id = "cop", needs = "police", type = "toggle", value = true, label = { en = "Police answer", tr = "Polis cevap verir" },
+        help = { en = "Off: the police do not react to your flash.", tr = "Kapalı: polis selektörüne tepki vermez." } },
+    { page = "police", id = "cop_show", needs = "cop", type = "slider", value = 40, min = 0, max = 100, step = 5, unit = "%", label = { en = "Show who they are", tr = "Gözdağı verme" },
+        help = { en = "Lights and siren first. They move over at the next flash.", tr = "Önce ışık ve siren. Sonraki selektörde çekilirler." } },
+    { page = "police", id = "cop_tail", needs = "police", type = "toggle", value = true, label = { en = "Police behind you", tr = "Arkandan gelen polis" },
+        help = { en = "Coming up fast they flash, honk and use the siren.", tr = "Hızlı gelirse selektör, korna ve siren kullanır." } },
+
+    { page = "people", id = "people", type = "toggle", value = true, label = { en = "People react", tr = "İnsanlar tepki verir" },
+        help = { en = "Off: nobody steps aside, talks or fights.", tr = "Kapalı: kimse çekilmez, laf atmaz, kavga etmez." } },
+    { page = "people", id = "step", needs = "people", type = "toggle", value = true, label = { en = "People step aside", tr = "Yaya kenara çekilir" },
+        help = { en = "People on the road ahead walk to the side.", tr = "Yolda önündeki yayalar kenara gider." } },
+    { page = "people", id = "talk", needs = "people", type = "toggle", value = true, label = { en = "People talk back", tr = "İnsanlar laf atar" },
+        help = { en = "Flash the same person again and again and they answer.", tr = "Aynı kişiye üst üste selektör yapınca cevap verir." } },
+    { page = "people", id = "react", needs = "talk", type = "slider", value = 3, min = 1, max = 10, step = 1, label = { en = "Flashes until they do", tr = "Kaç selektörde" },
+        help = { en = "Flashes before someone says something.", tr = "Biri konuşana kadar gereken selektör sayısı." } },
+    { page = "people", id = "fight", needs = "talk", type = "slider", value = 4, min = 0, max = 50, step = 1, unit = "%", label = { en = "Chance of a fight", tr = "Kavga ihtimali" },
+        help = { en = "From the second answer on. 0: nobody starts a fight.", tr = "İkinci cevaptan sonra. 0: kimse kavga etmez." } },
+
+    { page = "light", id = "flashes", type = "slider", value = 2, min = 1, max = 5, step = 1, label = { en = "Blinks per press", tr = "Basışta yanıp sönme" },
+        help = { en = "How often the headlights blink when you press the key.", tr = "Tuşa basınca farlar kaç kez yanar." } },
+    { page = "light", id = "flash_ms", type = "slider", value = 120, min = 60, max = 300, step = 20, unit = " ms", label = { en = "Length of a blink", tr = "Yanma süresi" },
+        help = { en = "Less is faster.", tr = "Az olursa daha hızlı yanıp söner." } },
+    { page = "light", id = "click", type = "toggle", value = true, label = { en = "Click sound", tr = "Far sesi" },
+        help = { en = "The sound of the headlight stalk.", tr = "Selektör kolunun sesi." } },
+}
+local PARTS = { -- the pages below the mod's own page, in this order
+    { id = "way", title = { en = "Making way", tr = "Yol verme" }, help = { en = "Who moves over, how far ahead and how.", tr = "Kim, ne kadar uzakta ve nasıl çekilir." } },
+    { id = "drivers", title = { en = "Drivers", tr = "Sürücüler" }, help = { en = "Racers, stubborn and angry ones, answers.", tr = "Yarışan, inatçı ve kızan sürücüler, cevaplar." } },
+    { id = "behind", title = { en = "Behind you", tr = "Arkandakiler" }, help = { en = "Drivers who want to pass you.", tr = "Seni geçmek isteyen sürücüler." } },
+    { id = "police", title = { en = "Police", tr = "Polis" }, help = { en = "How the police react.", tr = "Polisin tepkisi." } },
+    { id = "people", title = { en = "People", tr = "Yayalar" }, help = { en = "People on foot and what they say.", tr = "Yayalar ve söyledikleri." } },
+    { id = "light", title = { en = "Lights and sound", tr = "Far ve ses" }, help = { en = "The flash itself.", tr = "Selektörün kendisi." } },
+}
+local OLD_KEYS = { "B", "V", "X", "K", "J", "L", "CAPSLOCK", "MOUSE5" } -- up to 6.3 the key was kept as a number
+local YOURS = {} -- your own blinks in seconds: on, off, on, ... see apply_settings
+local BLINKS = { 0.12, 0.09, 0.12 } -- the same for everyone else
 local PRESS_GAP = 0.4 -- seconds between two flashes
 local FULLBEAM, LOWBEAM = 0xE3A0BAC9, 0xC6A2C4F2 -- the game's light groups
 
 local CAR_MIN = 4 -- metres ahead
-local REACH_MIN, REACH_MAX, REACH_TIME = 70, 260, 7.0 -- metres, metres, and seconds at your speed
+local REACH_MIN, REACH_TIME = 70, 7.0 -- metres, and seconds at your speed
 local LANE_HALF = 1.9 -- metres beside our line that still count as our lane
-local AUTO_FROM = 20.0 -- m/s: from here on cars notice you without a flash
-local AUTO_CHANCE = 0.9
 local LANE = 3.6 -- metres to the next lane
 local EDGE, EDGE_FOR = 0.8, 6.0 -- no next lane: at most this far to the right, for this many seconds
 local HOLD_MAX = 12.0 -- seconds a flash keeps a car looking for a gap
-local KEEP_LANE = 25.0 -- seconds a car that moved over does not come back in front of you
-local MOVE_TIME = 2.4 -- seconds for a change of lanes
-local RACE_MIN, RACE_MAX = 3.0, 10.0 -- seconds a driver who will not give way tries to be faster than you
-local YIELD_CARS = 2 -- cars asked per flash
+local RACE_MIN = 3.0 -- seconds a driver who will not give way is faster than you at least
 local YIELD_MAX = 14.0 -- seconds a car looks for a gap
 local YIELD_AGAIN = 6.0
 local YIELD_EVERY = 0.25 -- seconds between two looks at the traffic
 local CLICK = "nosee_flash_to_pass/click.wav" -- below scripts\
 
-local STUBBORN, ANGRY = 0.03, 0.03 -- chances
-local SPORT = 0.5 -- chance that the driver of a fast car wants to show it
-local COP_ANGRY = 0.4
 local WARBLE, SHOW = { 0.4, 0.22, 0.4 }, { 1.7 } -- siren: seconds on, off, on
 local GAVE_WAY = 60.0 -- seconds without honking at you for making room
 
@@ -63,11 +145,9 @@ local STEP_FOR = 4.0 -- seconds until they walk on
 
 local REPLY_MAX, REPLY_AGAIN = 70, 4.0 -- metres, seconds
 local TARGET_MAX = 30 -- metres: who can feel flashed at
-local REACT_AT = 3 -- flashes for the first answer
-local REACT_NEXT = 2 -- and for each further one
+local REACT_NEXT = 2 -- flashes for each further answer
 local FORGET = 15.0 -- seconds
 local REACT_GAP = 5.0 -- seconds between two answers of one person
-local FIGHT = 0.04 -- only from the second answer on
 local FAST = { [6] = true, [7] = true } -- sports, super
 -- The game's vehicle classes. Its price list wants a short model name hash that cannot be read from a car.
 local RICH = { [5] = true, [6] = true, [7] = true } -- sports classic, sports, super
@@ -103,18 +183,46 @@ local was_down = false
 local said = {}
 
 -- Settings, kept between sessions.
-local set = { on = true, key = 1, auto = true, tail = true, click = true, each = true }
-do
-    local ok, v = pcall(vise.storage.get, "settings")
-    if ok and type(v) == "table" then
-        for k, d in pairs(set) do
-            if type(v[k]) == type(d) then
-                set[k] = v[k]
-            end
+local set = {}
+local menu_open = false -- Nosee Mod Menu is on the screen: the key is not for us
+
+local function fits(d, v)
+    if type(v) ~= type(d.value) then
+        return false
+    end
+    return d.type == "slider" and v >= d.min and v <= d.max or d.type == "choice" and d.options[v] ~= nil or d.type == "toggle"
+        or d.type == "key" and v ~= ""
+end
+
+local act = {} -- toggle id -> it is on, and so is what it needs
+
+local function apply_settings()
+    enabled = set.on
+    for _, d in ipairs(SETTINGS) do -- what is needed stands above what needs it
+        if d.type == "toggle" then
+            act[d.id] = set[d.id] and (d.needs == nil or act[d.needs])
         end
     end
-    set.key = KEYS[set.key] ~= nil and set.key or 1
-    enabled, KEY = set.on, KEYS[set.key]
+    local on = set.flash_ms / 1000
+    YOURS = {}
+    for i = 1, set.flashes * 2 - 1 do
+        YOURS[i] = i % 2 == 1 and on or on * 0.75
+    end
+end
+
+do
+    local ok, v = pcall(vise.storage.get, "settings")
+    v = ok and type(v) == "table" and v or {}
+    if type(v.key) == "number" then
+        v.key = OLD_KEYS[v.key]
+    end
+    for _, d in ipairs(SETTINGS) do
+        set[d.id] = d.value
+        if fits(d, v[d.id]) then
+            set[d.id] = v[d.id]
+        end
+    end
+    apply_settings()
 end
 
 local function log(s)
@@ -214,7 +322,7 @@ end
 
 -- A police officer on an ordinary drive: you are not wanted, and they are on no call.
 local function calm_cop(ped, me_ped, veh)
-    return call("PED::_IS_PED_A_COP", "h->b", ped) == true
+    return (act.cop or act.cop_tail) and call("PED::_IS_PED_A_COP", "h->b", ped) == true
         and call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == false
         and call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped) == false
         and call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me_ped) == 0
@@ -297,9 +405,9 @@ local function blink_tick(dt)
         b.t = b.t - dt
         if b.t <= 0 then
             b.i = b.i + 1
-            b.t = BLINKS[b.i] or 0
+            b.t = b.seq[b.i] or 0
         end
-        if b.i > #BLINKS then
+        if b.i > #b.seq then
             blinks[veh] = nil
             beam_end(veh, b)
         else
@@ -308,7 +416,7 @@ local function blink_tick(dt)
     end
 end
 
-local function blink_start(veh)
+local function blink_start(veh, seq)
     local b = blinks[veh]
     if b == nil then
         b = { was = call("VEHICLE::_GET_LIGHTS_STATE", "h,u32->b", veh, FULLBEAM) == true,
@@ -316,7 +424,8 @@ local function blink_start(veh)
         log("flash: low beam " .. (b.low and "on" or "off") .. ", main beam " .. (b.was and "on" or "off"))
         blinks[veh] = b
     end
-    b.i, b.t = 1, BLINKS[1]
+    b.seq = seq or BLINKS
+    b.i, b.t = 1, b.seq[1]
     beam(veh, true, b)
 end
 
@@ -686,7 +795,8 @@ local function temper(drv, fast, cop)
     local t = tempers[drv]
     if t == nil then
         local roll = math.random()
-        t = { kind = cop and (roll < COP_ANGRY and "cop" or "kind") or fast and (roll < SPORT and "sport" or "kind") or roll < STUBBORN and "stubborn" or roll < STUBBORN + ANGRY and "angry" or "kind" }
+        t = { kind = cop and (roll < set.cop_show / 100 and "cop" or "kind") or not act.races and "kind" or fast and (roll < set.sport / 100 and "sport" or "kind")
+            or roll < set.stubborn / 100 and "stubborn" or roll < (set.stubborn + set.angry) / 100 and "angry" or "kind" }
         tempers[drv] = t
     end
     t.at = clock
@@ -720,7 +830,7 @@ end
 -- Writes the lane into the car's own plan. The bend takes 2.4 s: quick, and still no more than a third of what tyres hold.
 local function change_lane(c, y, side, why)
     y.asking, y.ask_side = clock, side
-    y.bend = math.max(y.v * MOVE_TIME, 22)
+    y.bend = clamp(y.v * set.move, 22, 240)
     ask_lane(c.h, y, side, 2 + y.v * 0.2, y.bend)
     signal(c.h, y, side)
     if why ~= nil then
@@ -794,7 +904,7 @@ local function yield_step(c, y, cars, peds, me)
     end
 
     if y.state == "look" then
-        if passed or behind > REACH_MAX + 20 then
+        if passed or behind > set.reach + 20 then
             return leave(y, passed and "you are past" or "you are far")
         elseif clock > y.till then
             return leave(y, "no gap")
@@ -842,7 +952,7 @@ local function yield_step(c, y, cars, peds, me)
         -- One lane: once a little to the right, never near its edge.
         local room = clamp(y.w / 2 - 1.0, 0.3, EDGE)
         local length = math.min(clamp(y.v * EDGE_FOR, 40, 180), known(y) - 10)
-        if not y.edged and behind < 45 and length > 35 and y.turn > 25 + y.v * 2 and strip(y, room + 1.0, -3, 36) and not people_in(y, peds, 0.5, 4, 40) then
+        if act.edge and not y.edged and behind < 45 and length > 35 and y.turn > 25 + y.v * 2 and strip(y, room + 1.0, -3, 36) and not people_in(y, peds, 0.5, 4, 40) then
             for _, o in ipairs(others) do
                 if o.r > 1.2 and o.r < 3.2 and o.a > -8 and o.a < 40 then
                     return
@@ -866,7 +976,7 @@ local function yield_step(c, y, cars, peds, me)
             signal(c.h, y, nil)
             log(string.format("car: in the lane on the %s %.1f s after it began, %.1f s after the flash", y.side > 0 and "right" or "left", clock - y.began, clock - y.since))
             y.state, y.base, y.to, y.done, y.boost = "keep", y.to, nil, clock, 1.0
-        elseif clock > y.began + MOVE_TIME + 4 then
+        elseif clock > y.began + set.move + 4 then
             signal(c.h, y, nil)
             return leave(y, string.format("did not get over, %.1f m to go", left))
         end
@@ -875,7 +985,7 @@ local function yield_step(c, y, cars, peds, me)
 
     -- keep: it drives on in its new lane, by itself. Only its own wish to come back in front of you has to wait.
     y.boost = 1.0
-    if passed or behind > REACH_MAX + 20 or clock > y.done + KEEP_LANE then
+    if passed or behind > set.reach + 20 or clock > y.done + set.keep then
         return leave(y, passed and "you are past" or "drives on in its lane")
     end
     if math.abs(y.r - was) > y.w * 0.55 then
@@ -1010,7 +1120,7 @@ end
 
 local function may_ask(c, me)
     return c.drv ~= nil and c.v > 4 -- a car at a light or in a jam has nowhere to go
-        and (ordinary(c.drv) or calm_cop(c.drv, me.ped, c.h)) and not fighting(c.drv, me.ped)
+        and (ordinary(c.drv) or act.cop and calm_cop(c.drv, me.ped, c.h)) and not fighting(c.drv, me.ped)
         and call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", c.h) == false
 end
 
@@ -1057,7 +1167,7 @@ local function reply(me, cars)
         return
     end
     local cop = police(c.drv, c.h)
-    if cop and call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me.ped) ~= 0 then
+    if cop and (not act.cop or call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me.ped) ~= 0) then
         return
     end
     replied[c.h] = clock
@@ -1094,8 +1204,8 @@ local function reply_tick()
 end
 
 local function make_way(me, cars)
-    local asked, most = 0, me.v > 25 and YIELD_CARS + 1 or YIELD_CARS
-    for _, c in ipairs(in_my_lane(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, REACH_MAX))) do
+    local asked, most = 0, me.v > 25 and set.cars + 1 or set.cars
+    for _, c in ipairs(in_my_lane(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, set.reach))) do
         if asked >= most then
             break
         end
@@ -1120,10 +1230,12 @@ local function make_way(me, cars)
             if kind == "kind" then
                 no_grudge(c.h)
             elseif kind == "sport" then
-                y.till = clock + 14
+                y.till = clock + set.race + 4
             else
-                y.till = clock + RACE_MAX
-                driver_says(c.drv, me, kind)
+                y.till = clock + set.race
+                if act.talk then
+                    driver_says(c.drv, me, kind)
+                end
             end
         end
     end
@@ -1139,7 +1251,7 @@ end
 
 -- You come up fast: some see you in the mirror and move over by themselves.
 local function notice(me, cars)
-    local list = in_my_lane(me, cars, REACH_MAX)
+    local list = in_my_lane(me, cars, set.reach)
     local c = list[1]
     if c ~= nil and (yielding[c.h] ~= nil or noticed[c.h] ~= nil) then
         c = list[2] -- the one in front of it
@@ -1153,7 +1265,7 @@ local function notice(me, cars)
     end
     noticed[c.h] = clock
     local t = tempers[c.drv]
-    if (t == nil or t.kind == "kind") and math.random() < AUTO_CHANCE then
+    if (t == nil or t.kind == "kind") and math.random() < set.auto_chance / 100 then
         log(string.format("car %.0f m ahead sees you coming, %.0f m/s, you %.0f m/s", c.ahead, c.v, me.v))
         local y = start_car(c, "look")
         y.auto, y.fast = true, FAST[call("VEHICLE::GET_VEHICLE_CLASS", "h->u32", c.h) or -1]
@@ -1220,13 +1332,16 @@ local function tail_tick(me, cars)
     end
     local wish = wish_of(near.h)
     local front = in_my_lane(me, cars, 12 + me.v * 2)[1]
-    if wish < me.v + 3 or (front ~= nil and front.v < me.v + 2) or not (ordinary(near.drv) or calm_cop(near.drv, me.ped, near.h)) or fighting(near.drv, me.ped) then
+    if wish < me.v + set.tail_diff / 3.6 or (front ~= nil and front.v < me.v + 2) or not (ordinary(near.drv) or calm_cop(near.drv, me.ped, near.h)) or fighting(near.drv, me.ped) then
         tail = nil
         return
     end
     if tail == nil then
         local cop = police(near.drv, near.h)
-        tail = { h = near.h, drv = near.drv, stage = 0, at = clock + (cop and 0.5 or 2.0), cop = cop }
+        if not cop and not act.tail or cop and not act.cop_tail then
+            return
+        end
+        tail = { h = near.h, drv = near.drv, stage = 0, at = clock + (cop and 0.5 or set.tail_wait), cop = cop }
         return
     end
     if clock < tail.at then
@@ -1250,16 +1365,26 @@ local function tail_tick(me, cars)
         tail.at = clock + (tail.stage == 1 and 2.0 or 3.0)
     elseif tail.stage == 3 then
         blink_start(near.h)
-        horn(near.h, 350)
+        if act.tail_horn then
+            horn(near.h, 350)
+        end
         tail.at = clock + 3.5
     elseif tail.stage == 4 then
-        horn(near.h, 1100)
-        call("VEHICLE::ROLL_DOWN_WINDOW", "h,i32->", near.h, 0)
-        shut[near.h] = clock + 8
-        driver_says(near.drv, me, "behind")
+        if act.tail_horn then
+            horn(near.h, 1100)
+        end
+        if act.tail_talk then
+            call("VEHICLE::ROLL_DOWN_WINDOW", "h,i32->", near.h, 0)
+            shut[near.h] = clock + 8
+            driver_says(near.drv, me, "behind")
+        end
         tail.at = clock + 6
     else
-        horn(near.h, 700)
+        if act.tail_horn then
+            horn(near.h, 700)
+        else
+            blink_start(near.h)
+        end
         tired[near.h] = clock + 40
         tail = nil
     end
@@ -1303,7 +1428,7 @@ local function each_other(me, cars)
                         horn(a.h, 250 + math.random(0, 350))
                     end
                     tired[a.h] = clock + 45
-                    next_pair = clock + 8 + math.random() * 14
+                    next_pair = clock + (8 + math.random() * 14) * (set.often == 1 and 2.5 or set.often == 3 and 0.4 or 1)
                     if yielded[b.h] == nil then
                         local y = start_car(b, "look")
                         y.boss, y.till = a.h, clock + 8
@@ -1412,7 +1537,7 @@ local function choose(t, me, f)
     local her = call("PED::IS_PED_MALE", "h->b", t.h) == false
     local opposite = (call("PED::IS_PED_MALE", "h->b", me.ped) == true) == her
     local rank = car_rank(me.h)
-    if f.answers >= 1 and not t.riding and math.random() < FIGHT then
+    if f.answers >= 1 and not t.riding and math.random() < set.fight / 100 then
         return "fight"
     end
     if f.answers >= 2 then
@@ -1518,7 +1643,7 @@ local function count_flash(me, cars, peds)
     end
     local f = flashed[best.h]
     if f == nil then
-        f = { n = 0, answers = 0, next_at = REACT_AT, ready = 0 }
+        f = { n = 0, answers = 0, next_at = set.react, ready = 0 }
         flashed[best.h] = f
     end
     f.n, f.last = f.n + 1, clock
@@ -1698,15 +1823,15 @@ local function scan_tick(dt)
         ask_far(me)
     end
     local cars = look_around(me, true)
-    if set.tail then
+    if act.tail or act.cop_tail then
         tail_tick(me, cars)
     end
     scan_n = scan_n + 1
-    if set.each and scan_n % 4 == 1 then
+    if act.each and scan_n % 4 == 1 then
         each_other(me, cars)
     end
-    if set.auto and scan_n % 2 == 0 and me.v >= AUTO_FROM then
-        look_far(me, cars, REACH_MAX)
+    if act.auto and scan_n % 2 == 0 and me.v >= set.auto_speed / 3.6 then
+        look_far(me, cars, set.reach)
         notice(me, cars)
     end
 end
@@ -1787,8 +1912,8 @@ local function flash()
     if me == nil then
         return
     end
-    blink_start(me.h)
-    if set.click then
+    blink_start(me.h, YOURS)
+    if act.click then
         click()
     end
     local cars, peds = look_around(me)
@@ -1797,14 +1922,22 @@ local function flash()
         log(string.format("first flash: %d cars and %d people around", #cars, #peds))
     end
     local listed = #cars
-    look_far(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, REACH_MAX))
+    look_far(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, set.reach))
     if #cars > listed then
         log(string.format("%d more cars found farther ahead", #cars - listed))
     end
-    make_way(me, cars)
-    step_back(me, peds)
-    count_flash(me, cars, peds)
-    reply(me, cars)
+    if act.way then
+        make_way(me, cars)
+    end
+    if act.step then
+        step_back(me, peds)
+    end
+    if act.talk then
+        count_flash(me, cars, peds)
+    end
+    if act.reply then
+        reply(me, cars)
+    end
 end
 
 local function upkeep()
@@ -1882,33 +2015,56 @@ local function upkeep()
     end
 end
 
-local function send_page()
-    vise.events.emit("nosee:page", { id = "flash_to_pass", order = 10, title = { en = "Flash to Pass", tr = "Selektör" },
-        help = { en = "Cars ahead make way for you.", tr = "Önündeki araçlar yol verir." },
-        items = {
-            { id = "on", type = "toggle", value = set.on, label = { en = "Headlight flash", tr = "Selektör" },
-                help = { en = "Press the key: cars make way, people step back.", tr = "Tuşa basınca öndeki araç yol verir, yaya çekilir." } },
-            { id = "key", type = "choice", value = set.key, options = KEYS, label = { en = "Key", tr = "Tuş" },
-                help = { en = "The key that flashes the headlights.", tr = "Selektör tuşu." } },
-            { id = "auto", type = "toggle", value = set.auto, label = { en = "Make way by themselves", tr = "Kendiliğinden yol verme" },
-                help = { en = "Some move over when you come up fast.", tr = "Hızlı gelince selektörsüz de çekilirler." } },
-            { id = "tail", type = "toggle", value = set.tail, label = { en = "Impatient drivers behind", tr = "Arkadaki aceleci sürücü" },
-                help = { en = "Who wants to go faster flashes and honks at you.", tr = "Senden hızlı gitmek isteyen selektör ve korna yapar." } },
-            { id = "each", type = "toggle", value = set.each, label = { en = "Drivers among themselves", tr = "NPC'ler birbirine de" },
-                help = { en = "Who is stuck behind a slow car flashes and honks at it.", tr = "Yavaşa takılan NPC öndekine selektör ve korna yapar." } },
-            { id = "click", type = "toggle", value = set.click, label = { en = "Click sound", tr = "Far sesi" } },
-        } })
+local PAGE, VERSION = "flash_to_pass", "6.4"
+
+local function send_pages()
+    local function items_of(part)
+        local items = {}
+        for _, d in ipairs(SETTINGS) do
+            if d.page == part then
+                items[#items + 1] = { id = d.id, type = d.type, value = set[d.id], min = d.min, max = d.max, step = d.step, unit = d.unit,
+                    options = d.options, label = d.label, help = d.help, needs = d.needs, off = d.min == 0 }
+            end
+        end
+        return items
+    end
+    local top = items_of(nil)
+    for i, p in ipairs(PARTS) do
+        top[#top + 1] = { id = PAGE .. "." .. p.id, type = "page", label = p.title, help = p.help }
+        vise.events.emit("nosee:page", { id = PAGE .. "." .. p.id, parent = PAGE, order = 10 + i / 10, title = p.title, help = p.help, items = items_of(p.id) })
+    end
+    top[#top + 1] = { id = "reset", type = "action", confirm = true, label = { en = "Reset to defaults", tr = "Varsayılana dön" },
+        help = { en = "Every setting of this mod, the key too.", tr = "Bu modun bütün ayarları, tuş da dahil." } }
+    vise.events.emit("nosee:page", { id = PAGE, version = VERSION, order = 10, title = { en = "Flash to Pass", tr = "Selektör" },
+        help = { en = "Cars ahead make way for you.", tr = "Önündeki araçlar yol verir." }, items = top })
 end
 
-vise.events.on("nosee:hello", send_page)
+vise.events.on("nosee:hello", send_pages)
+vise.events.on("nosee:open", function(on)
+    menu_open = on == true
+end)
 vise.events.on("nosee:set", function(v)
-    if type(v) == "table" and v.page == "flash_to_pass" and set[v.item] ~= nil and type(v.value) == type(set[v.item]) then
-        set[v.item] = v.value
-        enabled, KEY = set.on, KEYS[set.key] or KEYS[1]
-        if not set.tail then
-            tail = nil
+    if type(v) ~= "table" or type(v.page) ~= "string" or v.page ~= PAGE and string.sub(v.page, 1, #PAGE + 1) ~= PAGE .. "." then
+        return
+    end
+    local known_item = v.item == "reset"
+    for _, d in ipairs(SETTINGS) do
+        if v.item == "reset" then
+            set[d.id] = d.value
+        elseif d.id == v.item and fits(d, v.value) then
+            set[d.id], known_item = v.value, true
         end
-        pcall(vise.storage.set, "settings", set)
+    end
+    if not known_item then
+        return
+    end
+    apply_settings()
+    tempers = {} -- what drivers are like is rolled anew
+    tail = nil
+    pcall(vise.storage.set, "settings", set)
+    if v.item == "reset" then
+        log("settings: defaults")
+        send_pages()
     end
 end)
 
@@ -1922,8 +2078,8 @@ vise.on_tick(function(dt)
     yield_tick(dt)
     scan_tick(dt)
     upkeep()
-    local down = enabled and vise.input.is_down(KEY)
-    if down and not was_down and clock >= next_press then
+    local down = enabled and vise.input.is_down(set.key)
+    if down and not was_down and not menu_open and clock >= next_press then
         next_press = clock + PRESS_GAP
         flash()
     end
@@ -1931,5 +2087,5 @@ vise.on_tick(function(dt)
     count_cost(vise.perf.now_ms() - began)
 end)
 
-send_page()
-log("ready, key " .. KEY)
+send_pages()
+log("ready, " .. VERSION .. ", key " .. set.key)
