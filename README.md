@@ -24,8 +24,7 @@ A GTA VI mod that gives the fast lane some manners.</p>
 
 Stuck behind a slow car in the left lane? Press **B**. Your headlights flash, the driver ahead notices, finds a gap on the right and lets you by. Not everyone is that polite.
 
-<!-- VIDEO: replace assets/video.png with a thumbnail and put the video's address around it: [![Gameplay video](assets/video.png)](https://...) -->
-![Gameplay video](assets/video.png)
+[![Watch the video on YouTube](assets/video.jpg)](https://youtu.be/2olDespTWtw)
 
 ## Features
 
@@ -54,11 +53,12 @@ Stuck behind a slow car in the left lane? Press **B**. Your headlights flash, th
 
 ## Screenshots
 
-<!-- Replace the pictures in assets/ and keep the file names: the page updates by itself. 16:9, for example 1920 x 1080. -->
+![Slow car ahead, flash, it moves over](assets/cars-make-way.jpg)
+
 | | |
 |---|---|
-| ![Cars make way](assets/screenshot-1.png) | ![Police answer](assets/screenshot-2.png) |
-| ![Sports cars take off](assets/screenshot-3.png) | ![Drivers react](assets/screenshot-4.png) |
+| ![They flash you too](assets/behind-you.jpg) | ![Drive faster, get noticed earlier](assets/at-speed.jpg) |
+| ![Mission cars stay in their lane](assets/not-everyone.jpg) | ![Police, sports cars, pedestrians](assets/also.jpg) |
 
 ## Requirements
 
