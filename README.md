@@ -1,0 +1,127 @@
+<p align="center"><img src="assets/banner.png" alt="Nosee mods" width="100%"></p>
+
+<h1 align="center">Nosee Flash to Pass</h1>
+
+<p align="center"><b>Flash your headlights. Traffic reacts.</b><br>
+A GTA VI mod that gives the fast lane some manners.</p>
+
+<p align="center">
+<img alt="Version 6.3" src="https://img.shields.io/badge/version-6.3-e286d2?style=for-the-badge">
+<img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
+<img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
+<img alt="Single player" src="https://img.shields.io/badge/single_player-only-32194c?style=for-the-badge">
+</p>
+
+<p align="center">
+<a href="../../releases/latest"><b>Download</b></a> ·
+<a href="#features">Features</a> ·
+<a href="#installation">Installation</a> ·
+<a href="#settings">Settings</a> ·
+<a href="#faq">FAQ</a>
+</p>
+
+---
+
+Stuck behind a slow car in the left lane? Press **B**. Your headlights flash, the driver ahead notices, finds a gap on the right and lets you by. Not everyone is that polite.
+
+<!-- VIDEO: replace assets/video.png with a thumbnail and put the video's address around it: [![Gameplay video](assets/video.png)](https://...) -->
+![Gameplay video](assets/video.png)
+
+## Features
+
+### Cars make way
+- The car ahead moves over **to the right**, with a smooth lane change. It does not stop and it keeps its route.
+- Right lane taken? It speeds up, passes the car beside it and takes the first gap.
+- The faster you drive, the farther ahead you are noticed: up to 260 m. Above 72 km/h many drivers move over without a flash.
+- On a single-lane road cars drift a little to the side.
+- A driver who made room for you does not honk at you afterwards.
+
+### Police have their own answer
+- Some give two short bursts of the siren and move over. Others put lights and siren on to show you who they are.
+- An officer who comes up fast behind you flashes, honks and turns the siren on.
+- While you are wanted, or an officer is on a call, the mod leaves the police alone.
+
+### Drivers have character
+- Half of the sports and super car drivers floor it when you flash. If the road ahead is blocked, or you keep up, they give way.
+- A few are stubborn or angry and try to outrun you first.
+- Someone faster behind you flashes, then honks, then says something. Make room and they pass.
+- Drivers stuck behind a slow car flash and honk at each other too.
+- A car that cannot move over still answers with its lights or horn.
+
+### People react as well
+- Pedestrians on the road ahead step aside.
+- Keep flashing at the same person and they answer with the game's own voice lines. What they say depends on your car.
+
+## Screenshots
+
+<!-- Replace the pictures in assets/ and keep the file names: the page updates by itself. 16:9, for example 1920 x 1080. -->
+| | |
+|---|---|
+| ![Cars make way](assets/screenshot-1.png) | ![Police answer](assets/screenshot-2.png) |
+| ![Sports cars take off](assets/screenshot-3.png) | ![Drivers react](assets/screenshot-4.png) |
+
+## Requirements
+
+| | Version | |
+|---|---|---|
+| GTA VI | **1.0.2.1** | The plugin uses memory addresses of this version. On any other version it does not work. |
+| [VISE](https://github.com/letilav0/VISE) | **0.6.2** | Runs the script and the plugin. |
+
+## Installation
+
+1. Install VISE.
+2. Close the game.
+3. Download the zip from [Releases](../../releases/latest).
+4. Copy the `scripts` and `plugins` folders into the folder where VISE is installed.
+5. Start the game, get into a car and press **B**.
+
+```text
+your VISE folder
+├─ plugins
+│  └─ nosee_flash_to_pass.asi
+└─ scripts
+   ├─ nosee_flash_to_pass.luau
+   └─ nosee_flash_to_pass
+      └─ click.wav
+```
+
+**Uninstall:** close the game and delete these files.
+
+## Settings
+
+The mod works right away with everything on. The settings menu, **Nosee Menu**, is a separate mod and will be released later. It adds an on/off switch for each part, a choice of keys, and English or Turkish.
+
+Until then you can change the key in `scripts\nosee_flash_to_pass.luau`: in the line that starts with `local set =`, change the number in `key = 1`.
+
+| Number | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Key | B | V | X | K | J | L | Caps Lock | Mouse 5 |
+
+## FAQ
+
+**Does it touch my save?**
+No. It does not read or write save files.
+
+**Does it cost performance?**
+In our test drives the script took about 0.05 to 0.2 ms per frame.
+
+**A car did not move over. Why?**
+It had no gap on the right, it was standing still, or it belongs to a mission. Mission cars are never moved.
+
+**Cars flash back but never change lanes.**
+Check that `nosee_flash_to_pass.asi` is in `plugins` and that your game is version 1.0.2.1.
+
+**Found a bug?**
+Open an [issue](../../issues) with your game version, your VISE version and the `[flash_to_pass]` lines from `vise.log`.
+
+## For developers
+
+The plugin's source is [`source/nosee_flash_to_pass.cpp`](source/nosee_flash_to_pass.cpp). Build it with Visual Studio 2022 (x64) and the headers of the VISE SDK:
+
+```bat
+cl /std:c++20 /O2 /EHa /MT /LD /I<vise-sdk> nosee_flash_to_pass.cpp /Fe:nosee_flash_to_pass.asi /link user32.lib kernel32.lib
+```
+
+---
+
+<p align="center"><sub>A fan-made mod. Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. You need your own copy of the game.<br>No game files are included.</sub></p>

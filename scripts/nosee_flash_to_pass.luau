@@ -1,0 +1,1935 @@
+-- Nosee Flash to Pass 6.3 (nosee_flash_to_pass.luau): flash the headlights with B while driving.
+--
+-- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
+--   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
+--   The lane is written into the car's own plan, so the game drives it there and it stays. Needs plugins\nosee_flash_to_pass.asi 2.2.
+-- * Flashing again while a car is making way does not start it over: it only stays aside longer.
+-- * The faster you come, the farther ahead you are noticed. Above 72 km/h some move over without being flashed at.
+-- * A driver behind you who wants to go clearly faster than you flashes, then honks, then says something. Nobody does
+--   when you are stuck behind someone yourself. Once you make room they pass.
+-- * The headlight stalk clicks (our own sound file: the name of the game's is not known).
+-- * People on the road ahead step back to the nearer side.
+-- * Flash the same person three times and they answer with the game's own lines: they like it, snub you or get
+--   annoyed and walk off. What they say leans on the car's kind and state. A fight is rare.
+--
+-- * Who gives way does it to the right only: the left lane is the fast one. And who gave way does not honk at you after it.
+-- * A police car answers with two short bursts of its siren and moves over, or shows you with lights and siren who it is.
+--   One that comes up fast behind you flashes, honks and puts its siren on.
+-- * Half of the drivers of sports cars floor it when flashed at. They give way when the road ahead is taken or you keep up.
+-- * A driver who cannot or will not move over still answers: lights, horn, or a short siren from the police.
+-- * Drivers stuck behind a slower one now and then flash or honk at each other too.
+-- * Now and then a driver will not give way: they try to be faster than you, and make room once you keep up.
+--
+-- The lines are the game's: a ped is asked for a kind of line ("context"). A voice that lacks it stays silent,
+-- so a short list is tried in order. Mission characters, police, the dead and the fighting are left alone.
+-- Settings: Nosee Menu (scripts\nosee_menu.luau), if installed. Without it the defaults below are used.
+--
+-- Written in the subset shared by Luau and plain Lua, so it can be tested outside the game.
+
+local KEYS = { "B", "V", "X", "K", "J", "L", "CAPS", "MOUSE5" } -- to choose from in Nosee Menu
+local KEY = KEYS[1]
+local BLINKS = { 0.12, 0.09, 0.12 } -- seconds: on, off, on
+local PRESS_GAP = 0.4 -- seconds between two flashes
+local FULLBEAM, LOWBEAM = 0xE3A0BAC9, 0xC6A2C4F2 -- the game's light groups
+
+local CAR_MIN = 4 -- metres ahead
+local REACH_MIN, REACH_MAX, REACH_TIME = 70, 260, 7.0 -- metres, metres, and seconds at your speed
+local LANE_HALF = 1.9 -- metres beside our line that still count as our lane
+local AUTO_FROM = 20.0 -- m/s: from here on cars notice you without a flash
+local AUTO_CHANCE = 0.9
+local LANE = 3.6 -- metres to the next lane
+local EDGE, EDGE_FOR = 0.8, 6.0 -- no next lane: at most this far to the right, for this many seconds
+local HOLD_MAX = 12.0 -- seconds a flash keeps a car looking for a gap
+local KEEP_LANE = 25.0 -- seconds a car that moved over does not come back in front of you
+local MOVE_TIME = 2.4 -- seconds for a change of lanes
+local RACE_MIN, RACE_MAX = 3.0, 10.0 -- seconds a driver who will not give way tries to be faster than you
+local YIELD_CARS = 2 -- cars asked per flash
+local YIELD_MAX = 14.0 -- seconds a car looks for a gap
+local YIELD_AGAIN = 6.0
+local YIELD_EVERY = 0.25 -- seconds between two looks at the traffic
+local CLICK = "nosee_flash_to_pass/click.wav" -- below scripts\
+
+local STUBBORN, ANGRY = 0.03, 0.03 -- chances
+local SPORT = 0.5 -- chance that the driver of a fast car wants to show it
+local COP_ANGRY = 0.4
+local WARBLE, SHOW = { 0.4, 0.22, 0.4 }, { 1.7 } -- siren: seconds on, off, on
+local GAVE_WAY = 60.0 -- seconds without honking at you for making room
+
+local PED_MAX = 32 -- metres ahead
+local PED_LANE = 2.8 -- metres beside our line: in our way
+local PED_EDGE = 5.5 -- and this far when walking toward it
+local PED_SIDE = 5.0 -- they stop this far from our line
+local STEP_FOR = 4.0 -- seconds until they walk on
+
+local REPLY_MAX, REPLY_AGAIN = 70, 4.0 -- metres, seconds
+local TARGET_MAX = 30 -- metres: who can feel flashed at
+local REACT_AT = 3 -- flashes for the first answer
+local REACT_NEXT = 2 -- and for each further one
+local FORGET = 15.0 -- seconds
+local REACT_GAP = 5.0 -- seconds between two answers of one person
+local FIGHT = 0.04 -- only from the second answer on
+local FAST = { [6] = true, [7] = true } -- sports, super
+-- The game's vehicle classes. Its price list wants a short model name hash that cannot be read from a car.
+local RICH = { [5] = true, [6] = true, [7] = true } -- sports classic, sports, super
+local POOR = { [0] = true, [10] = true, [11] = true, [12] = true, [13] = true, [23] = true } -- compact, industrial, utility, van, cycle, cart
+local VOICE_WAIT = 0.45 -- seconds to see whether a line started
+
+local enabled = true
+local clock = 0.0
+local blinks = {} -- vehicle -> { i, t, was }
+local next_press = 0.0
+local yielding = {} -- vehicle -> what it is doing, see yield_step
+local noticed = {} -- vehicle -> clock: has already decided whether to move over by itself
+local scan_wait, scan_n = 0.0, 0
+local my_way = { at = -100 } -- which way you have been going
+local tail = nil -- who is stuck behind you, see tail_tick
+local tired = {} -- vehicle -> clock until which it leaves you alone
+local peaks = {} -- vehicle behind you -> { v, at }: how fast it came
+local wishes = {} -- vehicle -> { v, at }: how fast its route lets it go
+local shut = {} -- vehicle -> clock when its window goes up again
+local by_key = {} -- the plugin's name for a vehicle -> vehicle
+local yield_wait = 0.0
+local yielded = {} -- vehicle -> clock
+local gave = {} -- vehicle -> clock until which it has no reason to honk at you
+local hushed = {} -- vehicle -> true: its horn is off
+local sirens = {} -- vehicle -> { seq, i, t }
+local pairs_seen = {} -- vehicle -> { of = the slower one ahead, at = since when }
+local next_pair = 20.0
+local stepping = {} -- ped -> clock when it walks on
+local flashed = {} -- ped -> { n, last, answers, next_at, ready }
+local talks = {} -- running answers
+local tempers = {} -- driver -> what they are like, and since when
+local was_down = false
+local said = {}
+
+-- Settings, kept between sessions.
+local set = { on = true, key = 1, auto = true, tail = true, click = true, each = true }
+do
+    local ok, v = pcall(vise.storage.get, "settings")
+    if ok and type(v) == "table" then
+        for k, d in pairs(set) do
+            if type(v[k]) == type(d) then
+                set[k] = v[k]
+            end
+        end
+    end
+    set.key = KEYS[set.key] ~= nil and set.key or 1
+    enabled, KEY = set.on, KEYS[set.key]
+end
+
+local function log(s)
+    vise.log("[flash_to_pass] " .. s)
+end
+
+-- The native's results, or nil when the call failed.
+local broken = false -- a fault inside the game: nothing more is called until the script starts anew
+local function call(name, sig, ...)
+    if broken then
+        return nil
+    end
+    local ok, a, b, c = pcall(vise.native.call, name, sig, ...)
+    if not ok then
+        if not said[name] then
+            said[name] = true
+            log(name .. ": " .. tostring(a))
+        end
+        if tostring(a):find("internal", 1, true) ~= nil then
+            broken = true
+            log("switched itself off after a fault in " .. name)
+        end
+        return nil
+    end
+    return a, b, c
+end
+
+local function valid(h)
+    return h ~= nil and vise.native.handle_valid(h) and call("ENTITY::DOES_ENTITY_EXIST", "h->b", h) == true
+end
+
+local function coords(h)
+    return call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
+end
+
+local function forward(h)
+    local x, y, z = call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
+    if x == nil then
+        return nil
+    end
+    local n = math.sqrt(x * x + y * y)
+    if n < 0.2 then
+        return nil
+    end
+    return x / n, y / n, (z or 0) / n
+end
+
+-- The game's own list around a ped: 16-byte references from +0x28. Read in the same tick.
+local function nearby(name, sig, ped, ...)
+    local list = {}
+    local buf = buffer.create(64)
+    if not pcall(vise.native.call, name, sig, ped, buf, ...) then
+        return list
+    end
+    local arr = buffer.readu32(buf, 0) + buffer.readu32(buf, 4) * 4294967296
+    if arr < 65536 then
+        return list
+    end
+    -- It never holds more than 32, and an empty slot is no valid handle.
+    local n = 32
+    local refs = vise.memory.read(string.format("0x%X", arr + 0x28), n * 16)
+    if refs == nil then
+        n = 16
+        refs = vise.memory.read(string.format("0x%X", arr + 0x28), n * 16)
+    end
+    if refs == nil then
+        return list
+    end
+    local seen = {}
+    for i = 0, n - 1 do
+        local h = buffer.readstring(refs, i * 16, 16)
+        if not seen[h] and valid(h) then
+            seen[h] = true
+            list[#list + 1] = h
+        end
+    end
+    return list
+end
+
+local function driver_of(veh)
+    local d = call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", veh, -1)
+    if valid(d) then
+        return d
+    end
+    return nil
+end
+
+-- Someone we may order around: an ordinary person, not part of a mission.
+local function ordinary(ped)
+    return call("PED::IS_PED_HUMAN", "h->b", ped) == true
+        and call("PED::IS_PED_A_PLAYER", "h->b", ped) == false
+        and call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == false
+        and call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped) == false
+        and call("PED::_IS_PED_A_COP", "h->b", ped) == false
+        and call("PED::IS_PED_FLEEING", "h->b", ped) == false
+end
+
+-- A police officer on an ordinary drive: you are not wanted, and they are on no call.
+local function calm_cop(ped, me_ped, veh)
+    return call("PED::_IS_PED_A_COP", "h->b", ped) == true
+        and call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == false
+        and call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped) == false
+        and call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me_ped) == 0
+        and (sirens[veh] ~= nil or call("VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON", "h->b", veh) == false) -- lights alone are no call
+end
+
+-- Any force counts: the officer or the car says so.
+local function police(ped, veh)
+    return call("PED::_IS_PED_A_COP", "h->b", ped) == true or call("VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE", "h->b", veh) == true
+end
+
+local function fighting(ped, me)
+    return call("PED::IS_PED_IN_COMBAT", "h,h->b", ped, me) == true
+end
+
+-- Roads do not move: each spot of a metre and a half is asked about once in 20 seconds.
+local road_seen, road_n, road_at = {}, 0, 0
+local function on_road(x, y, z)
+    local key = math.floor(x / 1.5) * 16777216 + math.floor(y / 1.5) * 512 + math.floor(z / 4) % 512
+    if clock - road_at > 20 or road_n > 6000 then -- far roads may not have been loaded yet
+        road_seen, road_n, road_at = {}, 0, clock
+    end
+    local known = road_seen[key]
+    if known == nil then
+        known = call("PATH::IS_POINT_ON_ROAD", "v3->b", x, y, z) == true
+        road_seen[key], road_n = known, road_n + 1
+    end
+    return known
+end
+
+-- What this script costs. When it is ever too much it looks less far and less often by itself.
+local slow = false
+local cost = { sum = 0, n = 0, top = 0, at = 0, bad = 0 }
+local function count_cost(ms)
+    cost.sum, cost.n, cost.top = cost.sum + ms, cost.n + 1, math.max(cost.top, ms)
+    if clock - cost.at < 10 then
+        return
+    end
+    local mean = cost.sum / cost.n
+    if mean > 0.05 then
+        log(string.format("cost: %.2f ms a frame on average, %.1f ms at most", mean, cost.top))
+    end
+    if mean > 2 and not slow then
+        slow = true
+        log("too slow: far cars are no longer looked for")
+    elseif mean > 4 then
+        cost.bad = cost.bad + 1
+        if cost.bad >= 2 then
+            broken = true
+            log("too slow: switched itself off")
+        end
+    end
+    cost.sum, cost.n, cost.top, cost.at = 0, 0, 0, clock
+end
+
+---------------------------------------------------------------------------
+-- The flash
+---------------------------------------------------------------------------
+
+-- By day the headlights are off, and then the main beam alone shows nothing: the low beam blinks with it.
+-- The lights are held against the game's own light switch while blinking and given back to it after that.
+local function beam(veh, on, b)
+    if valid(veh) then
+        call("VEHICLE::_SET_LIGHTS_STATE", "h,u32,b,i32,i32->", veh, LOWBEAM, on or b.low, 0, 0)
+        call("VEHICLE::_SET_LIGHTS_STATE", "h,u32,b,i32,i32->", veh, FULLBEAM, on, 0, 0)
+    end
+end
+
+local function beam_end(veh, b)
+    if valid(veh) then
+        beam(veh, b.was, b)
+        call("VEHICLE::_SET_LIGHTS_STATE", "h,u32,b,i32,i32->", veh, LOWBEAM, b.low, 0, 0)
+        call("VEHICLE::_SET_LIGHTS_TO_CONTROL_INPUT_STATE", "h,u32,b,i32,i32->", veh, FULLBEAM, false, 0, 0)
+        call("VEHICLE::_SET_LIGHTS_TO_CONTROL_INPUT_STATE", "h,u32,b,i32,i32->", veh, LOWBEAM, false, 0, 0)
+    end
+end
+
+local function blink_tick(dt)
+    for veh, b in pairs(blinks) do
+        b.t = b.t - dt
+        if b.t <= 0 then
+            b.i = b.i + 1
+            b.t = BLINKS[b.i] or 0
+        end
+        if b.i > #BLINKS then
+            blinks[veh] = nil
+            beam_end(veh, b)
+        else
+            beam(veh, b.i % 2 == 1, b) -- every frame: the game may set it back
+        end
+    end
+end
+
+local function blink_start(veh)
+    local b = blinks[veh]
+    if b == nil then
+        b = { was = call("VEHICLE::_GET_LIGHTS_STATE", "h,u32->b", veh, FULLBEAM) == true,
+            low = call("VEHICLE::_GET_LIGHTS_STATE", "h,u32->b", veh, LOWBEAM) == true }
+        log("flash: low beam " .. (b.low and "on" or "off") .. ", main beam " .. (b.was and "on" or "off"))
+        blinks[veh] = b
+    end
+    b.i, b.t = 1, BLINKS[1]
+    beam(veh, true, b)
+end
+
+local function horn(veh, ms)
+    call("VEHICLE::_PLAY_VEHICLE_HORN_FOR_DURATION", "h,i32->", veh, ms)
+end
+
+-- The siren with its lights for a moment. Held every frame, and only ever on a car whose siren was off.
+-- One that already drives with its lights on uses headlights and horn: its own lights stay as they are.
+local function siren(veh, seq)
+    if sirens[veh] == nil and call("VEHICLE::IS_VEHICLE_SIREN_ON", "h->b", veh) ~= false then
+        blink_start(veh)
+        horn(veh, 350)
+        return
+    end
+    sirens[veh] = { seq = seq, i = 1, t = seq[1] }
+end
+
+local function siren_tick(dt)
+    for veh, b in pairs(sirens) do
+        b.t = b.t - dt
+        if b.t <= 0 then
+            if not said.siren and b.i == 1 and valid(veh) then
+                said.siren = true
+                log("siren: lights " .. tostring(call("VEHICLE::IS_VEHICLE_SIREN_ON", "h->b", veh)) .. ", sound " .. tostring(call("VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON", "h->b", veh)))
+            end
+            b.i = b.i + 1
+            b.t = b.seq[b.i] or 0
+        end
+        local on = b.i % 2 == 1 and b.i <= #b.seq
+        if valid(veh) then
+            call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", veh, on and 1 or 0, 0, 0)
+        end
+        if b.i > #b.seq then
+            sirens[veh] = nil
+        end
+    end
+end
+
+-- It makes room for you of its own will: the game's driver must not honk when you then pass close by.
+local function no_grudge(veh)
+    gave[veh] = clock + GAVE_WAY
+    if not hushed[veh] then
+        hushed[veh] = clock
+        call("AUDIO::SET_HORN_ENABLED", "h,b->", veh, false)
+    end
+end
+
+local function click()
+    local a = vise.audio
+    local ok, played = pcall(function()
+        return a.play(CLICK)
+    end)
+    if (not ok or played ~= true) and not said.click then
+        said.click = true
+        log("no click: " .. tostring(played))
+    end
+end
+
+-- "%" becomes male or female: who is spoken to, so the player.
+local LINES = {
+    rich = { "compliment_nice_vehicle_%", "compliment_nice_car", "amb_exterior_expensive_car", "generic_impressed" },
+    flirt = { "catcall_comment_%_looks_good", "compliment_looking_good_%", "harassed_encourage", "greet_%_engaged", "generic_interested" },
+    like = { "greet_friendly_%", "greet_friendly", "whats_up", "generic_impressed" },
+    snub = { "harassed_discourage", "generic_not_impressed", "insult_response_dismissive", "whatever", "greet_dismissive" },
+    what = { "whats_your_problem", "can_i_help_you", "what_the_hell", "staring" },
+    annoyed = { "had_enough", "just_leave_me", "quit_it", "whatever_agitated", "im_leaving_wary" },
+    traffic = { "generic_outrage_driving", "callout_blocked_vehicle_pedestrian", "what_the_hell", "whats_your_problem" },
+    stubborn = { "whatever", "generic_not_impressed", "insult_response_dismissive" },
+    angry = { "generic_outrage_driving", "insult_response_agitated", "what_the_hell", "whats_your_problem" },
+    behind = { "generic_outrage_driving", "what_the_hell", "whats_your_problem", "insult_response_agitated" },
+    fight = { "challenge_threaten_staring", "challenge_threaten", "generic_snap_fight" },
+}
+
+---------------------------------------------------------------------------
+-- Cars make way
+--
+-- Nobody gets a driving order: that wipes the route a driver has planned, and they turn off somewhere else after it.
+-- plugins\nosee_flash_to_pass.asi writes another lane into that route. From there on it is the driver's own plan: the game steers
+-- the car over in one bend, keeps its distance there and brakes for others as for any other lane. Nothing is held or taken
+-- back. A taken lane is waited for: the car speeds up to go in ahead of the car there, never in behind it.
+--
+-- "The route" below is the plugin's list of points along the middle of the car's lane. Others are seen along it:
+-- metres ahead, and metres to the right of that middle.
+---------------------------------------------------------------------------
+
+-- Where a thing is, seen from a car: metres ahead and metres to the right.
+local function rel(o, me)
+    local dx, dy = o.x - me.x, o.y - me.y
+    return dx * me.fx + dy * me.fy, dx * me.fy - dy * me.fx
+end
+
+local function clamp(v, lo, hi)
+    return math.max(lo, math.min(hi, v))
+end
+
+-- How far car o is beside the lane that car c is in, and how far ahead. Also round a bend: on the same arc the bearing
+-- to a car is half of what it has turned. c.dx, c.dy is a steadier direction than the nose's, where known.
+local function lane_err(o, c)
+    local fx, fy = c.dx or c.fx, c.dy or c.fy
+    local dx, dy = o.x - c.x, o.y - c.y
+    local a, r = dx * fx + dy * fy, dx * fy - dy * fx
+    local turned = math.atan2(o.fx * fy - o.fy * fx, o.fx * fx + o.fy * fy)
+    return math.sqrt(dx * dx + dy * dy) * math.sin(math.atan2(r, a) - turned / 2), a
+end
+
+local function key_of(h)
+    local a, b, c, d = string.unpack("<I4I4I4I4", h)
+    return string.format("%d-%d-%d-%d", a, b, c, d)
+end
+
+local function ask_plugin(h, c, metres, boost, want, cap)
+    local a, b, d, e = string.unpack("<I4I4I4I4", h)
+    vise.events.emit("nosee_flash:route", string.format("%d %d %d %d %.2f %.2f %s %.3f %d %.2f", a, b, d, e, c.x, c.y, metres, boost, want and 1 or 0, cap or 0))
+end
+
+-- The route as pieces { x, y, dx, dy, len, s }.
+local function pieces(text)
+    local list, px, py, s = {}, nil, nil, 0
+    for a, b in string.gmatch(text, "(%-?[%d%.]+) (%-?[%d%.]+)") do
+        local x, y = tonumber(a), tonumber(b)
+        if x == nil or y == nil then
+            return {}
+        end
+        if px ~= nil then
+            local dx, dy = x - px, y - py
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len > 60 then
+                break
+            elseif len > 0.5 then
+                list[#list + 1] = { x = px, y = py, dx = dx / len, dy = dy / len, len = len, s = s }
+                s = s + len
+                px, py = x, y
+            end
+        else
+            px, py = x, y
+        end
+    end
+    return list
+end
+
+-- Metres along the route, metres to the right of it, and the piece it is beside. The first and last piece go on.
+local function along(route, o)
+    local best, bs, br, bp
+    for i, p in ipairs(route) do
+        local dx, dy = o.x - p.x, o.y - p.y
+        local a, r = dx * p.dx + dy * p.dy, dx * p.dy - dy * p.dx
+        local over = (a < 0 and i > 1) and -a or (a > p.len and i < #route) and a - p.len or 0
+        local d = math.abs(r) + over
+        if best == nil or d < best then
+            best, bs, br, bp = d, p.s + a, r, p
+        end
+    end
+    return bs, br, bp
+end
+
+-- The point `s` metres along the route and `r` metres to its right.
+local function route_point(route, s, r)
+    local p = route[1]
+    for _, q in ipairs(route) do
+        if q.s <= s then
+            p = q
+        end
+    end
+    local a = s - p.s
+    return p.x + p.dx * a + p.dy * r, p.y + p.dy * a - p.dx * r
+end
+
+-- Metres until the route turns off (35 degrees from where it goes now), or its end.
+local function turn_in(route, s, from)
+    for _, p in ipairs(route) do
+        if p.s + p.len > s and p.dx * from.dx + p.dy * from.dy < 0.82 then
+            return p.s - s
+        end
+    end
+    local last = route[#route]
+    return last.s + last.len - s
+end
+
+-- Which way it turns there: 1 right, -1 left, nil when it does not.
+local function turn_side(route, s, from)
+    for _, p in ipairs(route) do
+        if p.s + p.len > s and p.dx * from.dx + p.dy * from.dy < 0.82 then
+            return p.dx * from.dy - p.dy * from.dx > 0 and 1 or -1
+        end
+    end
+    return nil
+end
+
+-- Is there road all the way beside the route? A side road's mouth or a driveway is only a few metres of it.
+-- `lenient`: one spot without road between two with road is only a hole in the map.
+local function strip(y, r, from, to, lenient)
+    local missed = false
+    for d = from, to, 6 do
+        local x, yy = route_point(y.route, y.s + d, r)
+        if on_road(x, yy, y.z) then
+            missed = false
+        elseif missed or not lenient then
+            return false
+        else
+            missed = true
+        end
+    end
+    return true
+end
+
+-- The place it is on its way to is taken too, so others count it there.
+local function togo(y)
+    return y.to ~= nil and y.to - y.r or 0
+end
+
+local function around(y, cars, veh, h_me)
+    local list = {}
+    for _, o in ipairs(cars) do
+        if o.h ~= veh and o.fx ~= nil and math.abs(o.z - y.z) < 4 then
+            local s, r, p = along(y.route, o)
+            local with = o.fx * p.dx + o.fy * p.dy
+            if s < y.s - 12 and with > 0.5 and y.car ~= nil then -- the route does not reach back there
+                r = y.r - (lane_err(y.car, o))
+            end
+            list[#list + 1] = { h = o.h, a = s - y.s, r = r, v = o.v * with, against = with < -0.3 }
+            local drift = o.v * (o.fx * p.dy - o.fy * p.dx) -- m/s to the right: it is changing lanes
+            if h_me ~= o.h and math.abs(drift) > 0.7 and math.abs(drift) < 4 and math.abs(s - y.s) < 60 then
+                list[#list + 1] = { h = o.h, a = s - y.s, r = r + drift * 1.3, v = o.v * with, against = false }
+            end
+            local other = yielding[o.h]
+            local over = other ~= nil and togo(other) or 0
+            if math.abs(over) > 0.5 then -- the place it is moving to is taken too
+                list[#list + 1] = { h = o.h, a = s - y.s, r = r + over, v = o.v * with, against = false }
+            end
+        end
+    end
+    return list
+end
+
+local function people_in(y, peds, lo, hi, far)
+    for _, p in ipairs(peds) do
+        if not p.riding and math.abs(p.z - y.z) < 3 then
+            local s, r = along(y.route, p)
+            if s - y.s > -3 and s - y.s < far and r > lo and r < hi then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Room for a car of speed v at metre 0 of the lane around r? Moving over takes 2 to 3 seconds. Who is faster brakes for
+-- it at 3 m/s2 at most, and nobody there has to brake hard.
+local function clear_at(others, r, v)
+    for _, o in ipairs(others) do
+        if math.abs(o.r - r) < 1.9 then
+            local front, rear = 7 + v * 0.15, 7 + o.v * 0.2
+            local up, down = math.max(0, o.v - v), math.max(0, v - o.v)
+            if o.a >= 0 and o.a < front + down * 1.2 + down * down / 6 or o.a < 0 and -o.a < rear + up * 1.8 + up * up / 6 then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- At high speed the road is judged only as far as the route is known: 60 to 220 m.
+local function known(y)
+    local last = y.route[#y.route]
+    return clamp(last.s + last.len - y.s - 5, 60, 220)
+end
+
+-- How a car can get into the lane on one side: nil when it cannot, else { ready, s = metres to gain, v, cost }.
+local function find_gap(y, side, others, peds)
+    local w, v = y.w, y.v
+    -- The lane has to go on long enough to stay there, and the car must not have to come back for a turn.
+    local ahead = math.min(math.max(60, v * 6), known(y))
+    if y.room[side] < ahead or clock - (y.bad[side] or -100) < 3 then
+        return nil
+    end
+    if y.turn < ahead and turn_side(y.route, y.s, select(3, along(y.route, y.car))) ~= side then
+        return nil
+    end
+    if people_in(y, peds, side > 0 and 1 or -w - 2, side > 0 and w + 2 or -1, ahead) then
+        return nil
+    end
+    local lane, front = {}, 200
+    for _, o in ipairs(others) do
+        if math.abs(o.r - w * side) < 1.9 then
+            if o.against or (o.v < 2 and o.a > -5 and o.a < ahead) then
+                y.bad[side] = clock -- parked cars, or someone going the wrong way
+            elseif o.v >= 2 then
+                lane[#lane + 1] = o
+            end
+        elseif math.abs(o.r) <= 1.5 and o.a > 0 then
+            front = math.min(front, o.a)
+        end
+    end
+    if clock - (y.bad[side] or -100) < 3 then
+        return nil
+    end
+    if y.boss ~= nil then -- for another driver: not in front of you
+        for _, o in ipairs(others) do
+            if o.h == y.you and o.a < 5 and o.a > -60 and math.abs(o.r - w * side) < 2.5 then
+                return nil
+            end
+        end
+    end
+    local base = 0
+    if clear_at(others, w * side, v) then
+        return { ready = true, s = 0, v = y.v0, cost = base }
+    end
+    local best
+    for _, o in ipairs(lane) do
+        -- Only ahead of someone: getting in behind would need braking right in front of you.
+        local s = o.a + 8 + o.v * 0.25
+        local fits = s < 45 and front > s + 10 and o.v < y.v0 + 3 -- a faster one goes by itself
+        for _, q in ipairs(lane) do
+            if q ~= o and q.a > o.a and q.a - s < 7 + v * 0.15 then
+                fits = false
+            end
+        end
+        if fits then
+            local cost = base + math.max(s, 0) + math.max(0, o.v - v) * 4 -- passing someone faster takes long
+            if best == nil or cost < best.cost then
+                best = { ready = false, s = s, v = o.v + 5 + clamp(s * 0.25, 0, 6), cost = cost }
+            end
+        end
+    end
+    return best
+end
+
+local function finish_car(veh, y, why)
+    yielding[veh] = nil
+    by_key[y.key] = nil
+    yielded[veh] = clock
+    if y.signal ~= nil and valid(veh) then
+        call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", veh, y.signal < 0, false)
+    end
+    log(string.format("car: %s; %.1f s, speed %.0f -> %.0f (lowest %.0f)", why, clock - y.since, y.v0, y.v, y.low))
+end
+
+-- The indicator. side: 1 right, -1 left, nil off.
+local function signal(veh, y, side)
+    if y.signal ~= nil and y.signal ~= side then
+        call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", veh, y.signal < 0, false)
+    end
+    y.signal = side
+    if side ~= nil then
+        call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", veh, side < 0, true)
+    end
+end
+
+-- Nothing more to do: the extra speed fades and the car is left alone.
+local function leave(y, why)
+    if y.state ~= "leave" then
+        y.state, y.boost, y.why, y.left_at = "leave", 1.0, why, clock
+    end
+end
+
+local function driver_says(ped, me, mood)
+    local names = {}
+    for _, n in ipairs(LINES[mood]) do
+        names[#names + 1] = n
+    end
+    talks[#talks + 1] = { ped = ped, me = me.ped, riding = true, mood = mood, names = names, i = 0, at = clock + 0.3 }
+end
+
+-- What a driver is like. Rolled once, so flashing again does not change it.
+local function temper(drv, fast, cop)
+    local t = tempers[drv]
+    if t == nil then
+        local roll = math.random()
+        t = { kind = cop and (roll < COP_ANGRY and "cop" or "kind") or fast and (roll < SPORT and "sport" or "kind") or roll < STUBBORN and "stubborn" or roll < STUBBORN + ANGRY and "angry" or "kind" }
+        tempers[drv] = t
+    end
+    t.at = clock
+    return t.kind
+end
+
+-- Nobody it would run up to: going faster must not end in hard braking right in front of you.
+local function free_ahead(y, others, secs, r)
+    local soon = math.max(y.v * 1.15, (y.wish or y.v0) * y.soft)
+    for _, o in ipairs(others) do
+        local over = math.max(0, soon - o.v)
+        if o.a > 0 and o.a < 12 + y.v * secs + over * 4 + over * over / 6 and math.abs(o.r - (r or y.r)) < 2.2 and o.v < y.v * 1.1 + 2 then
+            return false
+        end
+    end
+    return true
+end
+
+-- Faster than you, so that you need not brake behind it: a share of what its route allows.
+local function faster(y, me, by, most)
+    local base = math.max(y.wish or 0, y.v0, 8)
+    return clamp(((me ~= nil and me.v or 0) + by) / base, 1.0, y.fast and most + 0.5 or most)
+end
+
+-- One order for the plugin, see the top of nosee_flash_to_pass.cpp.
+local function ask_lane(h, y, side, lead, length, metres)
+    local a, b, d, e = string.unpack("<I4I4I4I4", h)
+    vise.events.emit("nosee_flash:lane", string.format("%d %d %d %d %.2f %.2f %d %.1f %.1f %.2f", a, b, d, e, y.x, y.y, side, lead, length, metres or 0))
+end
+
+-- Writes the lane into the car's own plan. The bend takes 2.4 s: quick, and still no more than a third of what tyres hold.
+local function change_lane(c, y, side, why)
+    y.asking, y.ask_side = clock, side
+    y.bend = math.max(y.v * MOVE_TIME, 22)
+    ask_lane(c.h, y, side, 2 + y.v * 0.2, y.bend)
+    signal(c.h, y, side)
+    if why ~= nil then
+        log(string.format("car: %s lane, %s, %.0f m/s", side > 0 and "right" or "left", why, y.v))
+    end
+end
+
+-- A second or two of extra speed when that is what it takes; nothing is taken back once the change has begun.
+local function yield_step(c, y, cars, peds, me)
+    y.z, y.v = c.z, c.v
+    y.low = math.min(y.low, c.v)
+    if y.state == "leave" or y.route == nil or #y.route < 2 then
+        return
+    end
+    local piece
+    y.car = c
+    local was = y.r
+    y.s, y.r, piece = along(y.route, c)
+    local others = around(y, cars, c.h, me ~= nil and me.h or nil)
+    local behind, my_r = -100, 100 -- how far behind it you are, and how far beside its lane
+    if me ~= nil then
+        behind = y.s - (along(y.route, me))
+        for _, o in ipairs(others) do
+            if o.h == me.h then
+                my_r = o.r
+            end
+        end
+    end
+    local passed = behind < -12
+    local closing = me ~= nil and me.v - c.v or 0
+    local danger = closing > 5 and behind > 0 and behind < 15 + closing * 6 -- you are there before it has found its way over
+    local close = danger or behind > 0 and behind < math.max(45, (me ~= nil and me.v or 0) * 3)
+    y.turn = turn_in(y.route, y.s, piece)
+    y.free = free_ahead(y, others, 1)
+    if y.state ~= "look" and clock >= y.trace then
+        y.trace = clock + 1
+        log(string.format("  %s: car %.1f m beside its lane, %.0f m/s x%.2f, you %.0f m behind, %.1f m beside, %.0f m/s", y.state, y.r,
+            c.v, y.soft, behind, my_r, me ~= nil and me.v or 0))
+    end
+
+    if y.state == "pass" then
+        if clock > y.till then
+            return leave(y, "went by")
+        end
+        y.boost = math.abs(y.r) < 0.8 and free_ahead(y, others, 2) and 1.25 or 1.0
+        return
+    end
+
+    -- Will not give way: shows you that it is faster. When you keep up, it sees that you are faster and makes room.
+    if y.state == "race" then
+        local ahead_free = free_ahead(y, others, 1.5)
+        y.boost = ahead_free and faster(y, me, y.sport and 12 or 6, 1.9) or 1.0
+        y.blocked = not ahead_free and (y.blocked or clock) or nil
+        local keeps_up = behind > 0 and behind < 18 + c.v * 0.6 and me ~= nil and me.v > c.v - 1.5
+        y.kept_up = keeps_up and (y.kept_up or clock) or nil
+        if passed then
+            return leave(y, "you are past")
+        elseif behind > 110 then
+            return leave(y, "it outran you")
+        elseif clock > y.till and not (y.sport and me ~= nil and c.v > me.v + 2 and clock < y.since + 30) or y.sport and y.blocked ~= nil and clock > y.blocked + 0.4
+            or clock > y.since + (y.sport and 6 or RACE_MIN) and (y.again or y.blocked ~= nil and clock > y.blocked + 1.0
+            or y.kept_up ~= nil and clock > y.kept_up + RACE_MIN) then
+            log(string.format("car: sees that you are faster and gives way, %.0f m/s, you %.0f m/s", c.v, me ~= nil and me.v or 0))
+            if tempers[y.drv] ~= nil then
+                tempers[y.drv].kind = "kind"
+            end
+            y.state, y.till, y.act, y.auto = "look", clock + YIELD_MAX, clock, nil
+            no_grudge(c.h)
+        end
+        return
+    end
+
+    if y.state == "look" then
+        if passed or behind > REACH_MAX + 20 then
+            return leave(y, passed and "you are past" or "you are far")
+        elseif clock > y.till then
+            return leave(y, "no gap")
+        elseif clock < y.act or y.asking ~= nil and clock < y.asking + 0.6 then
+            return -- has not noticed yet, or the plugin is at it
+        elseif call("VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", "h->b", c.h) == true then
+            return leave(y, "red light")
+        end
+        if behind < 90 and math.abs(my_r) > 2.8 then
+            y.aside = y.aside or clock
+            if clock > y.aside + 0.6 then
+                return leave(y, "you are in another lane")
+            end
+        else
+            y.aside = nil
+        end
+        if y.change == -1 then
+            return -- goes around someone by itself: not asked for, not stopped
+        elseif y.change == 1 then -- is changing lanes by itself right now: good, and there it stays
+            return change_lane(c, y, y.change, "was going there by itself")
+        end
+        if y.unknown ~= 0 then
+            return leave(y, "its lanes are not known (" .. tostring(y.unknown) .. ")")
+        end
+        local side, gap = 1, find_gap(y, 1, others, peds) -- never to the left: that is the fast lane
+        if gap ~= nil and gap.ready then
+            y.boost = close and free_ahead(y, others, 1.2, y.w * side) and faster(y, me, 1, 1.3) or 1.0
+            return change_lane(c, y, side, string.format("%.0f m of it, you %.0f m behind", y.room[side], behind))
+        end
+        -- No way over yet. It does not dawdle in front of you meanwhile.
+        local quick = y.free and free_ahead(y, others, 1.5)
+        y.boost = quick and close and faster(y, me, danger and 3 or 1, danger and 1.7 or y.auto and 1.1 or 1.3) or 1.0
+        if gap ~= nil then
+            y.boost = quick and clamp(gap.v / math.max(y.wish or 0, y.v0, 5), y.boost, math.max(y.boost, y.auto and 1.15 or 1.5)) or 1.0
+            local plan = "passes the car on the " .. (side > 0 and "right" or "left")
+            if plan ~= y.plan then
+                y.plan = plan
+                log("car: " .. plan .. string.format(", %.0f m, %.0f m/s there, speed x%.2f", gap.s, gap.v, y.boost))
+            end
+            return
+        end
+        if math.max(y.room[1], y.room[-1]) > 30 or y.auto or y.boss ~= nil then
+            return -- more than one lane: its turn comes, or it only goes faster
+        end
+        -- One lane: once a little to the right, never near its edge.
+        local room = clamp(y.w / 2 - 1.0, 0.3, EDGE)
+        local length = math.min(clamp(y.v * EDGE_FOR, 40, 180), known(y) - 10)
+        if not y.edged and behind < 45 and length > 35 and y.turn > 25 + y.v * 2 and strip(y, room + 1.0, -3, 36) and not people_in(y, peds, 0.5, 4, 40) then
+            for _, o in ipairs(others) do
+                if o.r > 1.2 and o.r < 3.2 and o.a > -8 and o.a < 40 then
+                    return
+                end
+            end
+            y.edged, y.edge_till = true, clock + (length + 5) / math.max(y.v, 5)
+            ask_lane(c.h, y, 0, 2 + y.v * 0.2, length, room)
+        end
+        return
+    end
+
+    if y.state == "move" then
+        if y.r * y.side < -0.6 then
+            y.to = 0 -- the route beside it is the new lane from here on
+        elseif y.to == nil then
+            y.to = y.side * y.w
+        end
+        local left = math.abs(y.to - y.r)
+        y.boost = close and y.free and free_ahead(y, others, 1.2, y.to) and faster(y, me, 1, 1.3) or 1.0
+        if y.to == 0 and left < 0.8 or left < 0.6 then
+            signal(c.h, y, nil)
+            log(string.format("car: in the lane on the %s %.1f s after it began, %.1f s after the flash", y.side > 0 and "right" or "left", clock - y.began, clock - y.since))
+            y.state, y.base, y.to, y.done, y.boost = "keep", y.to, nil, clock, 1.0
+        elseif clock > y.began + MOVE_TIME + 4 then
+            signal(c.h, y, nil)
+            return leave(y, string.format("did not get over, %.1f m to go", left))
+        end
+        return
+    end
+
+    -- keep: it drives on in its new lane, by itself. Only its own wish to come back in front of you has to wait.
+    y.boost = 1.0
+    if passed or behind > REACH_MAX + 20 or clock > y.done + KEEP_LANE then
+        return leave(y, passed and "you are past" or "drives on in its lane")
+    end
+    if math.abs(y.r - was) > y.w * 0.55 then
+        y.base = 0
+    end
+    if y.change == -y.side and behind < 160 and math.abs(y.r - y.base) < 0.9 then
+        ask_lane(c.h, y, y.side, 0, 20, 1)
+    elseif math.abs(y.r - y.base) > 1.4 and not y.back_said then
+        y.back_said = true
+        log(string.format("car: goes back by itself (%.1f m)", y.r))
+    end
+end
+
+-- Every frame while it has something to hold: the plugin keeps the bend and the speed in the car's plan.
+local function line_tick(veh, y, dt)
+    -- The speed changes gently: dropping the extra speed at once looks like braking to you.
+    y.soft = y.soft + clamp(y.boost - y.soft, -(y.free == false and 1.6 or 0.09) * dt, 0.5 * dt)
+    y.ask = y.ask - dt
+    local want = y.ask <= 0
+    if want then
+        y.ask = 0.25
+        if clock - y.heard > 1.5 then
+            if not said.plugin then
+                said.plugin = true
+                log("no answer about a car's route: is plugins\\nosee_flash_to_pass.asi there?")
+            end
+            return finish_car(veh, y, "no route")
+        end
+    end
+    local holds = y.state == "move" or y.edge_till ~= nil and clock < y.edge_till
+    if holds or y.soft ~= 1.0 then
+        y.moved = true
+        ask_plugin(veh, y, "own", y.soft, want)
+    elseif y.moved then
+        y.moved = nil
+        ask_plugin(veh, y, "own", 1.0, want) -- the route's own speeds again
+    elseif want then
+        ask_plugin(veh, y, "keep", 1.0, true)
+    end
+    if y.state == "leave" and not y.moved then
+        finish_car(veh, y, y.why)
+    end
+end
+
+vise.events.on("nosee_flash:lane_info", function(v)
+    local veh = type(v) == "table" and by_key[v.k] or nil
+    local y = veh ~= nil and yielding[veh] or nil
+    if y == nil then
+        return
+    end
+    if v.s == 11 then
+        log("car: wanted back in front of you, stays")
+        return
+    elseif y.asking == nil then
+        return -- about the edge
+    end
+    local side = y.ask_side
+    y.asking = nil
+    if v.s == 0 or v.s == 10 then
+        y.state, y.side, y.began, y.to = "move", side, clock, nil
+        return
+    end
+    signal(veh, y, nil)
+    log(string.format("car: no lane change (%s), lane %s of %s, %s m of the other", tostring(v.s), tostring(v.l), tostring(v.n), tostring(v.m)))
+    y.boost, y.bad[side] = 1.0, clock
+    if v.s ~= 7 and v.s ~= 8 then
+        leave(y, "its lanes are not known (" .. tostring(v.s) .. ")")
+    end
+end)
+
+vise.events.on("nosee_flash:route_info", function(v)
+    if type(v) ~= "table" or v.k == nil then
+        return
+    end
+    local veh = by_key[v.k]
+    local y = veh ~= nil and yielding[veh] or nil
+    if v.s == 0 and veh ~= nil then
+        wishes[veh] = { v = tonumber(v.t) or 0, at = clock }
+    end
+    if y == nil then
+        return
+    end
+    if v.s ~= 0 then
+        return finish_car(veh, y, "route not readable (" .. tostring(v.s) .. ")")
+    end
+    y.heard = clock
+    y.route = pieces(v.p or "")
+    local w = tonumber(v.w) or 0
+    y.w = w > 2.7 and w < 4.6 and w or LANE
+    y.unknown, y.change = tonumber(v.a) or 9, tonumber(v.c) or 0
+    y.room[1], y.room[-1] = tonumber(v.r) or 0, tonumber(v.f) or 0
+    if y.soft == 1.0 then
+        y.wish = tonumber(v.t) -- what its route allows without our extra
+    end
+    if not y.told then
+        y.told = true
+        local last = y.route[#y.route]
+        log(string.format("car: %d route pieces, %.0f m, %s lanes of %.1f m, right goes on %.0f m, left %.0f m (%d)", #y.route, last ~= nil and last.s + last.len or 0,
+            tostring(v.n), w, y.room[1], y.room[-1], y.unknown))
+    end
+end)
+
+local function start_car(c, state)
+    local act = clock + 0.05 + math.random() * 0.25 -- people notice at different speeds
+    local y = { drv = c.drv, key = key_of(c.h), state = state, x = c.x, y = c.y, z = c.z, v = c.v, v0 = c.v, low = c.v, r = 0,
+        boost = 1.0, soft = 1.0, since = clock, act = act, till = act + YIELD_MAX, heard = clock, ask = 0, trace = 0, w = LANE,
+        bad = {}, room = { [1] = 0, [-1] = 0 }, unknown = 0, change = 0 }
+    yielding[c.h] = y
+    by_key[y.key] = c.h
+    yield_wait = math.min(yield_wait, 0.08) -- the answer about its route is there by then
+    return y
+end
+
+-- Ordinary traffic ahead of you in your own lane, the nearest first.
+local function in_my_lane(me, cars, reach)
+    local ahead = {}
+    for _, c in ipairs(cars) do
+        if c.h ~= me.h and c.fx ~= nil and c.fx * me.fx + c.fy * me.fy > 0.6 then
+            local r, a = lane_err(c, me)
+            if a >= CAR_MIN and a <= reach and math.abs(r) <= math.min(LANE_HALF + a * 0.012, 3.0)
+                and math.abs(c.z - me.z - (me.fz or 0) * a) < 5 + a * 0.04 then
+                c.ahead = a
+                ahead[#ahead + 1] = c
+            end
+        end
+    end
+    table.sort(ahead, function(p, q)
+        return p.ahead < q.ahead
+    end)
+    return ahead
+end
+
+local function may_ask(c, me)
+    return c.drv ~= nil and c.v > 4 -- a car at a light or in a jam has nowhere to go
+        and (ordinary(c.drv) or calm_cop(c.drv, me.ped, c.h)) and not fighting(c.drv, me.ped)
+        and call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", c.h) == false
+end
+
+-- Why a car is not asked, for the log.
+local function why_not(c, me)
+    if c.drv == nil then
+        return "no driver"
+    end
+    local function yes(name, h)
+        return call(name, "h->b", h) == true
+    end
+    return (c.v <= 4 and "slow " or "")
+        .. ((yes("ENTITY::IS_ENTITY_A_MISSION_ENTITY", c.drv) or yes("ENTITY::IS_ENTITY_A_MISSION_ENTITY", c.h)) and "mission " or "")
+        .. (police(c.drv, c.h) and "police " or "")
+        .. (yes("VEHICLE::IS_VEHICLE_SIREN_ON", c.h) and "lights " or "")
+        .. (yes("VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON", c.h) and "siren " or "")
+        .. (yes("PED::IS_PED_FLEEING", c.drv) and "fleeing " or "")
+        .. (fighting(c.drv, me.ped) and "fighting " or "")
+        .. "wanted " .. tostring(call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me.ped))
+        .. string.format(", model %08X", call("ENTITY::GET_ENTITY_MODEL", "h->u32", c.h) or 0)
+end
+
+-- The car you flash at answers, also when it is not one that moves over: oncoming, at a light, in the next lane, on a call.
+local replies = {} -- { h, drv, at, how }
+local replied = {} -- vehicle -> clock
+
+local function reply(me, cars)
+    local best, best_d, best_a
+    for _, c in ipairs(cars) do
+        if c.h ~= me.h and c.drv ~= nil and c.fx ~= nil and (gave[c.h] or 0) < clock or yielding[c.h] ~= nil then
+            local a, r = rel(c, me)
+            if a > 2 and a < REPLY_MAX and math.abs(r) < 2.5 + a * 0.12 and math.abs(c.z - me.z - (me.fz or 0) * a) < 5 then
+                local d = math.abs(r) * 4 + a
+                if best_d == nil or d < best_d then
+                    best, best_d, best_a = c, d, a
+                end
+            end
+        end
+    end
+    local c = best
+    if c == nil or yielding[c.h] ~= nil or sirens[c.h] ~= nil or clock - (replied[c.h] or -100) < REPLY_AGAIN
+        or call("PED::IS_PED_A_PLAYER", "h->b", c.drv) ~= false or call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", c.drv, true) ~= false
+        or fighting(c.drv, me.ped) then
+        return
+    end
+    local cop = police(c.drv, c.h)
+    if cop and call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me.ped) ~= 0 then
+        return
+    end
+    replied[c.h] = clock
+    local roll, how = math.random(), "flash"
+    if cop then -- a car of the story keeps its siren as the story left it
+        how = call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", c.h) == false and "siren" or "both"
+    elseif c.fx * me.fx + c.fy * me.fy > 0 then
+        how = roll < 0.45 and "flash" or roll < 0.8 and "horn" or "both"
+    elseif roll > 0.85 then
+        how = "both"
+    end
+    log(string.format("reply: %s, %.0f m ahead, %.0f m/s (%s)", how, best_a, c.v, why_not(c, me)))
+    replies[#replies + 1] = { h = c.h, drv = c.drv, how = how, at = clock + 0.35 + math.random() * 0.5 }
+end
+
+local function reply_tick()
+    for i = #replies, 1, -1 do
+        local p = replies[i]
+        if clock >= p.at then
+            table.remove(replies, i)
+            if valid(p.h) and driver_of(p.h) == p.drv then
+                if p.how == "siren" then
+                    siren(p.h, WARBLE)
+                end
+                if p.how == "flash" or p.how == "both" then
+                    blink_start(p.h)
+                end
+                if p.how == "horn" or p.how == "both" then
+                    horn(p.h, 250 + math.random(0, 300))
+                end
+            end
+        end
+    end
+end
+
+local function make_way(me, cars)
+    local asked, most = 0, me.v > 25 and YIELD_CARS + 1 or YIELD_CARS
+    for _, c in ipairs(in_my_lane(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, REACH_MAX))) do
+        if asked >= most then
+            break
+        end
+        if yielding[c.h] ~= nil then
+            asked = asked + 1
+        elseif clock - (yielded[c.h] or -100) > YIELD_AGAIN and may_ask(c, me) then
+            asked = asked + 1
+            local class = call("VEHICLE::GET_VEHICLE_CLASS", "h->u32", c.h) or -1
+            local cop = police(c.drv, c.h)
+            local kind = temper(c.drv, FAST[class], cop)
+            log(string.format("car %.0f m ahead is asked, %.0f m/s, you %.0f m/s, %s%s, class %d", c.ahead, c.v, me.v, kind, cop and " police" or "", class))
+            if kind == "cop" then -- you flashed at the police: it shows you so, and gives way the next time
+                siren(c.h, SHOW)
+                yielded[c.h], gave[c.h] = clock - YIELD_AGAIN + 3, clock + 10
+                tempers[c.drv].kind = "kind"
+                return
+            elseif cop then
+                siren(c.h, WARBLE)
+            end
+            local y = start_car(c, kind == "kind" and "look" or "race")
+            y.fast, y.sport = FAST[class], kind == "sport"
+            if kind == "kind" then
+                no_grudge(c.h)
+            elseif kind == "sport" then
+                y.till = clock + 14
+            else
+                y.till = clock + RACE_MAX
+                driver_says(c.drv, me, kind)
+            end
+        end
+    end
+    -- Flashing again is the same wish: whoever is making way stays at it.
+    for _, y in pairs(yielding) do
+        if y.state == "look" then
+            y.auto, y.till = nil, math.max(y.till, clock + HOLD_MAX)
+        elseif y.state == "race" and clock > y.since + 1 then
+            y.again = true
+        end
+    end
+end
+
+-- You come up fast: some see you in the mirror and move over by themselves.
+local function notice(me, cars)
+    local list = in_my_lane(me, cars, REACH_MAX)
+    local c = list[1]
+    if c ~= nil and (yielding[c.h] ~= nil or noticed[c.h] ~= nil) then
+        c = list[2] -- the one in front of it
+    end
+    if c == nil or c.ahead < 15 or yielding[c.h] ~= nil or noticed[c.h] ~= nil then
+        return
+    end
+    local closing = me.v - c.v
+    if closing < 5 or c.ahead > 20 + closing * 10 or not may_ask(c, me) then
+        return
+    end
+    noticed[c.h] = clock
+    local t = tempers[c.drv]
+    if (t == nil or t.kind == "kind") and math.random() < AUTO_CHANCE then
+        log(string.format("car %.0f m ahead sees you coming, %.0f m/s, you %.0f m/s", c.ahead, c.v, me.v))
+        local y = start_car(c, "look")
+        y.auto, y.fast = true, FAST[call("VEHICLE::GET_VEHICLE_CLASS", "h->u32", c.h) or -1]
+        no_grudge(c.h)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Someone faster behind you
+--
+-- How fast a driver wants to go is what their own route allows here, or what they came up with. Only one who wants to
+-- go clearly faster than you, close behind you in your lane, loses patience; and not when you cannot go faster either.
+---------------------------------------------------------------------------
+
+local function wish_of(h)
+    local w, p = wishes[h], peaks[h]
+    return math.max(w ~= nil and w.v * 0.9 or 0, p ~= nil and p.v or 0)
+end
+
+local function tail_tick(me, cars)
+    local near, near_d, mine
+    for _, o in ipairs(cars) do
+        if o.h ~= me.h and o.fx ~= nil and o.drv ~= nil and o.fx * me.fx + o.fy * me.fy > 0.8 and math.abs(o.z - me.z) < 5 then
+            local r, d = lane_err(me, o) -- you, seen from them
+            if d > 3 and d < 60 then
+                local p = peaks[o.h]
+                if p == nil or o.v >= p.v or clock - p.at > 15 then
+                    peaks[o.h] = { v = o.v, at = clock }
+                end
+                if math.abs(r) < 2.2 and d < 10 + o.v * 1.3 and (near == nil or d < near_d) then
+                    near, near_d = o, d
+                end
+            end
+        end
+        if tail ~= nil and o.h == tail.h then
+            mine = o
+        end
+    end
+    if tail ~= nil then
+        if mine == nil or mine.fx == nil or mine.drv ~= tail.drv or not (ordinary(tail.drv) or calm_cop(tail.drv, me.ped, tail.h)) then
+            tail = nil
+        elseif near == nil or near.h ~= tail.h then
+            tail.gone = (tail.gone or 0) + 1
+            if tail.gone >= 3 then
+                if tail.stage > 0 and math.abs((lane_err(me, mine))) > 2.2 and yielding[mine.h] == nil then
+                    log("behind: you made room, they pass")
+                    local y = start_car(mine, "pass")
+                    y.till = clock + 8
+                end
+                tail = nil
+            end
+            return
+        else
+            tail.gone = nil
+        end
+    end
+    if near == nil or yielding[near.h] ~= nil or (tired[near.h] or 0) > clock or (gave[near.h] or 0) > clock then
+        tail = nil
+        return
+    end
+    if clock - (wishes[near.h] ~= nil and wishes[near.h].at or -10) > 2 then -- what does their route allow?
+        by_key[key_of(near.h)] = near.h
+        ask_plugin(near.h, near, "keep", 1.0, true)
+    end
+    local wish = wish_of(near.h)
+    local front = in_my_lane(me, cars, 12 + me.v * 2)[1]
+    if wish < me.v + 3 or (front ~= nil and front.v < me.v + 2) or not (ordinary(near.drv) or calm_cop(near.drv, me.ped, near.h)) or fighting(near.drv, me.ped) then
+        tail = nil
+        return
+    end
+    if tail == nil then
+        local cop = police(near.drv, near.h)
+        tail = { h = near.h, drv = near.drv, stage = 0, at = clock + (cop and 0.5 or 2.0), cop = cop }
+        return
+    end
+    if clock < tail.at then
+        return
+    end
+    tail.stage = tail.stage + 1
+    log(string.format("behind: %.0f m, %.0f m/s, wants %.0f, you %.0f: step %d", near_d, near.v, wish, me.v, tail.stage) .. (tail.cop and ", police" or ""))
+    if tail.cop then -- lights, siren and horn: get out of the way
+        blink_start(near.h)
+        siren(near.h, tail.stage == 1 and WARBLE or { 2.2 })
+        horn(near.h, tail.stage == 1 and 300 or 800)
+        tail.at = clock + 3.5
+        if tail.stage >= 4 then
+            tired[near.h] = clock + 30
+            tail = nil
+        end
+        return
+    end
+    if tail.stage <= 2 then
+        blink_start(near.h)
+        tail.at = clock + (tail.stage == 1 and 2.0 or 3.0)
+    elseif tail.stage == 3 then
+        blink_start(near.h)
+        horn(near.h, 350)
+        tail.at = clock + 3.5
+    elseif tail.stage == 4 then
+        horn(near.h, 1100)
+        call("VEHICLE::ROLL_DOWN_WINDOW", "h,i32->", near.h, 0)
+        shut[near.h] = clock + 8
+        driver_says(near.drv, me, "behind")
+        tail.at = clock + 6
+    else
+        horn(near.h, 700)
+        tired[near.h] = clock + 40
+        tail = nil
+    end
+end
+
+---------------------------------------------------------------------------
+-- Drivers among themselves: one who wants to go faster than the car ahead flashes or honks at it, and that one makes room.
+---------------------------------------------------------------------------
+
+local function each_other(me, cars)
+    if clock < next_pair then
+        return
+    end
+    local seen = {}
+    for _, a in ipairs(cars) do
+        if a.h ~= me.h and a.drv ~= nil and a.fx ~= nil and a.v > 7 and yielding[a.h] == nil and (tired[a.h] or 0) < clock then
+            local ahead, ahead_d
+            for _, b in ipairs(cars) do
+                if b.h ~= a.h and b.fx ~= nil and (b.x - a.x) ^ 2 + (b.y - a.y) ^ 2 < 1600 and b.fx * a.fx + b.fy * a.fy > 0.85 then
+                    local r, d = lane_err(b, a)
+                    if d > 4 and d < 8 + a.v * 1.2 and math.abs(r) < 1.7 and math.abs(b.z - a.z) < 3 and (ahead == nil or d < ahead_d) then
+                        ahead, ahead_d = b, d
+                    end
+                end
+            end
+            local b = ahead
+            if b ~= nil and b.h ~= me.h and b.drv ~= nil and b.v > 5 and yielding[b.h] == nil then
+                local p = pairs_seen[a.h]
+                if p == nil or p.of ~= b.h then
+                    p = { of = b.h, at = clock }
+                end
+                seen[a.h] = p
+                if clock - (wishes[a.h] ~= nil and wishes[a.h].at or -10) > 4 then
+                    by_key[key_of(a.h)] = a.h
+                    ask_plugin(a.h, a, "keep", 1.0, true)
+                elseif clock > p.at + 2.5 and wishes[a.h].v > b.v + 2.5 and ordinary(a.drv) and may_ask(b, me) then
+                    local loud = math.random() < 0.35
+                    log(string.format("among them: %.0f m/s, wants %.0f, behind one at %.0f: %s", a.v, wishes[a.h].v, b.v, loud and "honks" or "flashes"))
+                    blink_start(a.h)
+                    if loud then
+                        horn(a.h, 250 + math.random(0, 350))
+                    end
+                    tired[a.h] = clock + 45
+                    next_pair = clock + 8 + math.random() * 14
+                    if yielded[b.h] == nil then
+                        local y = start_car(b, "look")
+                        y.boss, y.till = a.h, clock + 8
+                    end
+                    break
+                end
+            end
+        end
+    end
+    pairs_seen = seen
+end
+
+---------------------------------------------------------------------------
+-- People step back
+---------------------------------------------------------------------------
+
+local function talking(ped)
+    for _, k in ipairs(talks) do
+        if k.ped == ped then
+            return true
+        end
+    end
+    return false
+end
+
+local function step_back(me, peds)
+    for _, p in ipairs(peds) do
+        if not p.riding and not talking(p.h) and stepping[p.h] == nil then
+            local a, r = rel(p, me)
+            if a > 2 and a < PED_MAX and math.abs(r) < PED_EDGE and math.abs(p.z - me.z) < 3 then
+                local side = r >= 0 and 1 or -1
+                local inward = 0.0
+                local vx, vy = call("ENTITY::GET_ENTITY_VELOCITY", "h,i32->v3", p.h, -1)
+                if vx ~= nil then
+                    inward = -(vx * me.fy - vy * me.fx) * side
+                end
+                local in_way = math.abs(r) < PED_LANE or inward > 0.5
+                if in_way and on_road(p.x, p.y, p.z) and ordinary(p.h) and not fighting(p.h, me.ped) then
+                    local out = PED_SIDE - math.abs(r)
+                    local x, y = p.x + me.fy * out * side, p.y - me.fx * out * side
+                    call("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", p.h, x, y, p.z, 2.0, string.rep("\0", 16), false, 0, 0.0)
+                    stepping[p.h] = clock + STEP_FOR
+                    log(string.format("person %.0f m ahead steps back", a))
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Answers
+---------------------------------------------------------------------------
+
+-- The game's name for a kind of line: one-at-a-time, without the last mixing.
+local function context(name)
+    local h = 0
+    for i = 1, #name do
+        h = (h + string.byte(name, i)) % 4294967296
+        h = (h + h * 1024) % 4294967296
+        h = bit32.bxor(h, math.floor(h / 64))
+    end
+    return h
+end
+
+local function say(ped, name)
+    local req = buffer.create(96)
+    buffer.writeu32(req, 16, context(name))
+    buffer.writeu32(req, 28, 0x3CA9FB81)
+    return call("AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE", "h,sbuf->b", ped, req) == true
+end
+
+-- 1: an expensive car in good shape, -1: a cheap or wrecked one, 0: in between.
+local function car_rank(veh)
+    local class = call("VEHICLE::GET_VEHICLE_CLASS", "h->u32", veh) or -1
+    local dirt = call("VEHICLE::GET_VEHICLE_DIRT_LEVEL", "h->f32", veh) or 0
+    local body = call("VEHICLE::GET_VEHICLE_BODY_HEALTH", "h->f32", veh) or 1
+    if not said["class" .. class] then
+        said["class" .. class] = true
+        log(string.format("your car: class %d, dirt %.2f, body %.2f", class, dirt, body))
+    end
+    if body < 0.5 or POOR[class] then
+        return -1
+    end
+    if RICH[class] and dirt < 0.8 then
+        return 1
+    end
+    return 0
+end
+
+local function pick(weights)
+    local sum = 0
+    for _, w in ipairs(weights) do
+        sum = sum + w[2]
+    end
+    local at = math.random() * sum
+    for _, w in ipairs(weights) do
+        at = at - w[2]
+        if at < 0 then
+            return w[1]
+        end
+    end
+    return weights[1][1]
+end
+
+local function choose(t, me, f)
+    local her = call("PED::IS_PED_MALE", "h->b", t.h) == false
+    local opposite = (call("PED::IS_PED_MALE", "h->b", me.ped) == true) == her
+    local rank = car_rank(me.h)
+    if f.answers >= 1 and not t.riding and math.random() < FIGHT then
+        return "fight"
+    end
+    if f.answers >= 2 then
+        return pick({ { "annoyed", 70 }, { "snub", 30 } })
+    end
+    local good = rank == 1 and 1.8 or rank == -1 and 0.4 or 1.0
+    return pick({
+        { "rich", rank == 1 and 25 or 0 },
+        { "flirt", (opposite and 30 or 4) * good },
+        { "like", 14 * good },
+        { "snub", (her and 26 or 16) / good },
+        { "what", 16 },
+        { "annoyed", f.answers == 0 and 6 or 22 },
+        { "traffic", t.riding and 25 or 6 },
+    })
+end
+
+local function answer(t, me, f)
+    local mood = choose(t, me, f)
+    local sex = call("PED::IS_PED_MALE", "h->b", me.ped) == false and "female" or "male"
+    local names = {}
+    for _, n in ipairs(LINES[mood]) do
+        names[#names + 1] = (n:gsub("%%", sex))
+    end
+    -- Not the same line kind first every time.
+    if #names > 2 and math.random() < 0.5 then
+        names[1], names[2] = names[2], names[1]
+    end
+    f.answers = f.answers + 1
+    f.n, f.next_at = 0, REACT_NEXT
+    f.ready = clock + REACT_GAP
+    talks[#talks + 1] = { ped = t.h, me = me.ped, riding = t.riding, mood = mood, names = names, i = 0, at = clock + 0.5 }
+    if not t.riding then
+        stepping[t.h] = nil
+        call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", t.h, me.ped, 4000, 0.0, 1.0, 0.0)
+    end
+    log("answer: " .. mood .. (t.riding and " (driver)" or ""))
+end
+
+local function finish(k)
+    if k.riding or not valid(k.ped) or not ordinary(k.ped) then
+        return
+    end
+    if k.mood == "fight" then
+        call("TASK::TASK_COMBAT_PED", "h,h,u32,i32,i32,i32->", k.ped, k.me, 0, 16, 0, 0)
+    else
+        call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", k.ped, 10.0, 0)
+    end
+end
+
+local function talk_tick()
+    for i = #talks, 1, -1 do
+        local k = talks[i]
+        if clock >= k.at then
+            local gone = not valid(k.ped) or call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", k.ped, true) ~= false
+            if gone then
+                table.remove(talks, i)
+            elseif k.ending then
+                table.remove(talks, i)
+                finish(k)
+            elseif k.i > 0 and call("AUDIO::IS_ANY_SPEECH_PLAYING", "h->b", k.ped) == true then
+                log("says " .. k.names[k.i])
+                k.ending = true
+                k.at = clock + ((k.mood == "annoyed" or k.mood == "fight") and 1.2 or 3.5)
+            elseif k.i >= #k.names then
+                log("no line for " .. k.mood)
+                k.ending = true
+            else
+                k.i = k.i + 1
+                say(k.ped, k.names[k.i])
+                k.at = clock + VOICE_WAIT
+            end
+        end
+    end
+end
+
+-- Who the flash is meant for: the one closest to our line of sight.
+local function count_flash(me, cars, peds)
+    local best, best_d
+    local function look(h, o, riding)
+        local a, r = rel(o, me)
+        if a > 2 and a < TARGET_MAX and math.abs(r) < 2.5 + a * 0.25 and math.abs(o.z - me.z) < 4 then
+            local d = math.abs(r) * 2 + a * 0.4
+            if (best_d == nil or d < best_d) and ordinary(h) and not fighting(h, me.ped) then
+                best, best_d = { h = h, riding = riding }, d
+            end
+        end
+    end
+    for _, p in ipairs(peds) do
+        if not p.riding then
+            look(p.h, p, false)
+        end
+    end
+    for _, c in ipairs(cars) do
+        if c.h ~= me.h and c.drv ~= nil then
+            if (gave[c.h] or 0) < clock then -- who makes room has nothing to complain about
+                look(c.drv, c, true)
+            end
+        end
+    end
+    if best == nil then
+        return
+    end
+    local f = flashed[best.h]
+    if f == nil then
+        f = { n = 0, answers = 0, next_at = REACT_AT, ready = 0 }
+        flashed[best.h] = f
+    end
+    f.n, f.last = f.n + 1, clock
+    if f.n >= f.next_at and clock >= f.ready and #talks < 2 and not talking(best.h) then
+        answer(best, me, f)
+    end
+end
+
+---------------------------------------------------------------------------
+
+local function my_car()
+    local ped = call("PLAYER::PLAYER_PED_ID", "->h")
+    if not valid(ped) then
+        return nil
+    end
+    local veh = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if not valid(veh) or driver_of(veh) ~= ped then
+        return nil
+    end
+    local x, y, z = coords(veh)
+    local fx, fy, fz = forward(veh)
+    if x == nil or fx == nil then
+        return nil
+    end
+    local v = call("ENTITY::GET_ENTITY_SPEED", "h->f32", veh) or 0.0
+    -- Your direction over the last half second, and how the road bends under you (1 / radius, positive to the right).
+    local t = my_way
+    if t.h ~= veh or clock - t.at > 1 then
+        t = { h = veh, at = clock, dx = fx, dy = fy, bend = 0 }
+        my_way = t
+    elseif clock > t.at then
+        local took = clock - t.at
+        local k = 1 - math.exp(-took / 0.4)
+        local ox, oy = t.dx, t.dy
+        local nx, ny = ox + (fx - ox) * k, oy + (fy - oy) * k
+        local n = math.max(math.sqrt(nx * nx + ny * ny), 0.01)
+        t.dx, t.dy, t.at = nx / n, ny / n, clock
+        local rate = (t.dx * oy - t.dy * ox) / took -- radians a second to the right
+        t.bend = t.bend + (clamp(rate / math.max(v, 5), -0.012, 0.012) - t.bend) * k
+    end
+    return { h = veh, ped = ped, x = x, y = y, z = z, fx = fx, fy = fy, fz = fz, v = v, dx = t.dx, dy = t.dy, bend = t.bend }
+end
+
+local function read_car(h)
+    local x, y, z = coords(h)
+    if x == nil then
+        return nil
+    end
+    local fx, fy, fz = forward(h)
+    return { h = h, x = x, y = y, z = z, fx = fx, fy = fy, fz = fz, drv = driver_of(h), v = call("ENTITY::GET_ENTITY_SPEED", "h->f32", h) or 0.0 }
+end
+
+local function look_around(me, no_people)
+    local cars, peds = {}, {}
+    for _, h in ipairs(nearby("PED::GET_PED_NEARBY_VEHICLES", "h,buf->", me.ped)) do
+        cars[#cars + 1] = read_car(h)
+    end
+    if no_people then
+        return cars, peds
+    end
+    for _, h in ipairs(nearby("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", me.ped, -1)) do
+        local x, y, z = coords(h)
+        if x ~= nil and h ~= me.ped then
+            peds[#peds + 1] = { h = h, x = x, y = y, z = z, riding = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false) == true }
+        end
+    end
+    return cars, peds
+end
+
+-- The game's list ends about 60 m away. The plugin reads the farther cars from the game's own table of vehicles.
+-- VEHICLE::GET_CLOSEST_VEHICLE must not be used for this: it faults on far, half-loaded cars while it holds the game's
+-- lock, and the game then freezes.
+local far = { at = -10, asked = -10, cars = {}, rest = {} }
+local far_said = false
+
+local function ask_far(me)
+    if not slow and clock - far.asked >= 0.5 then
+        far.asked = clock
+        vise.events.emit("nosee_flash:scan", string.format("%.1f %.1f %.1f %d", me.x, me.y, me.z, next(yielding) ~= nil and 1 or 0))
+    end
+end
+
+vise.events.on("nosee_flash:scan_info", function(v)
+    if type(v) ~= "table" or type(v.c) ~= "string" or type(v.o) ~= "string" then
+        return
+    end
+    local cars, rest = {}, {}
+    for a, b, c, d, x, y in v.c:gmatch("(%d+) (%d+) (%d+) (%d+) (%S+) (%S+);") do
+        cars[#cars + 1] = { h = string.pack("<I4I4I4I4", tonumber(a), tonumber(b), tonumber(c), tonumber(d)), x = tonumber(x), y = tonumber(y) }
+    end
+    for i, x, y, z in v.o:gmatch("(%d+) (%S+) (%S+) (%S+);") do
+        local o = { x = tonumber(x), y = tonumber(y), z = tonumber(z), at = clock, v = 0 }
+        local old = far.rest[i]
+        if old ~= nil and clock > old.at then -- no handle for these: how they move shows in where they were
+            local dx, dy = o.x - old.x, o.y - old.y
+            local n = math.sqrt(dx * dx + dy * dy)
+            if n / (clock - old.at) > 2 and n < 40 then
+                o.v, o.fx, o.fy = n / (clock - old.at), dx / n, dy / n
+            end
+        end
+        rest[i] = o
+    end
+    far.cars, far.rest, far.at = cars, rest, clock
+    if not far_said and #cars > 0 then
+        far_said = true
+        log("far cars: " .. #cars .. " found")
+    end
+end)
+
+local function look_far(me, cars, reach)
+    if clock - far.at > 1.0 then
+        return
+    end
+    local seen = {}
+    for _, c in ipairs(cars) do
+        seen[c.h] = true
+    end
+    for _, f in ipairs(far.cars) do
+        local h, dx, dy = f.h, f.x - me.x, f.y - me.y
+        local ahead = dx * me.dx + dy * me.dy
+        -- only the cars that can be on your road ahead are worth asking the game about
+        if not seen[h] and ahead > 30 and math.abs(dx * me.dy - dy * me.dx) < 8 + ahead * 0.5 and valid(h) then
+            local c = read_car(h)
+            if c ~= nil and (c.x - me.x) ^ 2 + (c.y - me.y) ^ 2 < reach * reach then
+                seen[h] = true
+                cars[#cars + 1] = c
+            end
+        end
+    end
+end
+
+-- The traffic around the cars that make way, where the game's list does not reach.
+local function look_beside(me, cars, byh, todo)
+    if clock - far.at > 1.0 then
+        return
+    end
+    local function close_to(x, y)
+        for _, veh in ipairs(todo) do
+            local c = byh[veh]
+            if c ~= nil and c.fx ~= nil and (c.x - x) ^ 2 + (c.y - y) ^ 2 < 75 * 75 then
+                return c
+            end
+        end
+    end
+    for _, f in ipairs(far.cars) do
+        local h = f.h
+        if byh[h] == nil and close_to(f.x, f.y) ~= nil and valid(h) then
+            local c = read_car(h)
+            if c ~= nil and close_to(c.x, c.y) ~= nil then
+                byh[h] = c
+                cars[#cars + 1] = c
+            end
+        end
+    end
+    for i, o in pairs(far.rest) do
+        local c = close_to(o.x, o.y)
+        if c ~= nil then -- a car seen only once counts as standing
+            local fx, fy, gone = o.fx or c.fx, o.fy or c.fy, o.v * (clock - o.at)
+            cars[#cars + 1] = { h = "slot" .. i, x = o.x + fx * gone, y = o.y + fy * gone, z = o.z, fx = fx, fy = fy, v = o.v }
+        end
+    end
+end
+
+-- While you drive: who sees you coming, and who is stuck behind you.
+local function scan_tick(dt)
+    scan_wait = scan_wait - dt
+    if scan_wait > 0 then
+        return
+    end
+    scan_wait = 0.25
+    local me = enabled and my_car() or nil
+    if me == nil or me.v < 4 or call("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b") == true then
+        tail = nil
+        return
+    end
+    if me.v > 11 or next(yielding) ~= nil then
+        ask_far(me)
+    end
+    local cars = look_around(me, true)
+    if set.tail then
+        tail_tick(me, cars)
+    end
+    scan_n = scan_n + 1
+    if set.each and scan_n % 4 == 1 then
+        each_other(me, cars)
+    end
+    if set.auto and scan_n % 2 == 0 and me.v >= AUTO_FROM then
+        look_far(me, cars, REACH_MAX)
+        notice(me, cars)
+    end
+end
+
+local function yield_tick(dt)
+    if next(yielding) == nil then
+        return
+    end
+    local todo = {}
+    for veh in pairs(yielding) do
+        todo[#todo + 1] = veh
+    end
+    yield_wait = yield_wait - dt
+    if yield_wait <= 0 then
+        yield_wait = YIELD_EVERY
+        local me = my_car()
+        local cars, peds = {}, {}
+        local byh = {}
+        if me ~= nil then
+            cars, peds = look_around(me)
+        end
+        for _, c in ipairs(cars) do
+            byh[c.h] = c
+        end
+        if me ~= nil and byh[me.h] == nil then -- our own car counts for the others too
+            cars[#cars + 1] = read_car(me.h)
+            byh[me.h] = cars[#cars]
+        end
+        if me ~= nil and byh[me.h] ~= nil then
+            byh[me.h].dx, byh[me.h].dy = me.dx, me.dy
+        end
+        for _, veh in ipairs(todo) do -- farther away than the game's list reaches
+            if byh[veh] == nil and valid(veh) then
+                byh[veh] = read_car(veh)
+                cars[#cars + 1] = byh[veh]
+            end
+        end
+        if me ~= nil then
+            look_beside(me, cars, byh, todo)
+        end
+        for _, veh in ipairs(todo) do
+            local y = yielding[veh]
+            local c = byh[veh]
+            if c == nil or c.fx == nil then
+                finish_car(veh, y, "gone")
+            else
+                y.x, y.y = c.x, c.y
+                if c.drv ~= y.drv or not (ordinary(y.drv) or me ~= nil and calm_cop(y.drv, me.ped, veh)) then
+                    y.v = c.v
+                    if y.moved then
+                        ask_plugin(veh, y, "own", 1.0, false) -- the route's own speeds again
+                    end
+                    finish_car(veh, y, "the driver is busy (" .. (c.drv == nil and "no driver" or c.drv ~= y.drv and "another driver"
+                        or call("PED::IS_PED_FLEEING", "h->b", y.drv) == true and "flees" or "dead, police or mission") .. ")")
+                else
+                    if me == nil and y.state ~= "move" then
+                        leave(y, "you got out")
+                    end
+                    y.you = me ~= nil and me.h or nil
+                    yield_step(c, y, cars, peds, y.boss == nil and me or byh[y.boss]) -- another driver may be the one to make room for
+                end
+            end
+        end
+    end
+    for _, veh in ipairs(todo) do
+        local y = yielding[veh]
+        if y ~= nil then
+            line_tick(veh, y, dt)
+        end
+    end
+end
+
+local function flash()
+    if call("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b") == true then
+        return
+    end
+    local me = my_car()
+    if me == nil then
+        return
+    end
+    blink_start(me.h)
+    if set.click then
+        click()
+    end
+    local cars, peds = look_around(me)
+    if not said.first then
+        said.first = true
+        log(string.format("first flash: %d cars and %d people around", #cars, #peds))
+    end
+    local listed = #cars
+    look_far(me, cars, clamp(me.v * REACH_TIME, REACH_MIN, REACH_MAX))
+    if #cars > listed then
+        log(string.format("%d more cars found farther ahead", #cars - listed))
+    end
+    make_way(me, cars)
+    step_back(me, peds)
+    count_flash(me, cars, peds)
+    reply(me, cars)
+end
+
+local function upkeep()
+    for ped, at in pairs(stepping) do
+        if clock >= at then
+            stepping[ped] = nil
+            if valid(ped) and ordinary(ped) then
+                call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", ped, 10.0, 0)
+            end
+        end
+    end
+    for ped, f in pairs(flashed) do
+        if clock - f.last > FORGET then
+            flashed[ped] = nil
+        end
+    end
+    for ped, t in pairs(tempers) do
+        if clock - t.at > 120 then
+            tempers[ped] = nil
+        end
+    end
+    for veh, at in pairs(shut) do
+        if clock >= at then
+            shut[veh] = nil
+            if valid(veh) then
+                call("VEHICLE::ROLL_UP_WINDOW", "h,i32->", veh, 0)
+            end
+        end
+    end
+    for veh, at in pairs(noticed) do
+        if clock - at > 45 then
+            noticed[veh] = nil
+        end
+    end
+    for veh, p in pairs(peaks) do
+        if clock - p.at > 30 then
+            peaks[veh] = nil
+        end
+    end
+    for veh, w in pairs(wishes) do
+        if clock - w.at > 30 then
+            wishes[veh] = nil
+            if yielding[veh] == nil then
+                by_key[key_of(veh)] = nil
+            end
+        end
+    end
+    for veh, at in pairs(hushed) do
+        if clock - at > 25 and yielding[veh] == nil then
+            hushed[veh] = nil
+            if valid(veh) then
+                call("AUDIO::SET_HORN_ENABLED", "h,b->", veh, true)
+            end
+        end
+    end
+    for veh, at in pairs(replied) do
+        if clock - at > 60 then
+            replied[veh] = nil
+        end
+    end
+    for veh, at in pairs(gave) do
+        if clock > at then
+            gave[veh] = nil
+        end
+    end
+    for veh, at in pairs(tired) do
+        if clock > at then
+            tired[veh] = nil
+        end
+    end
+    for veh, at in pairs(yielded) do
+        if clock - at > 60 then
+            yielded[veh] = nil
+        end
+    end
+end
+
+local function send_page()
+    vise.events.emit("nosee:page", { id = "flash_to_pass", order = 10, title = { en = "Flash to Pass", tr = "Selektör" },
+        help = { en = "Cars ahead make way for you.", tr = "Önündeki araçlar yol verir." },
+        items = {
+            { id = "on", type = "toggle", value = set.on, label = { en = "Headlight flash", tr = "Selektör" },
+                help = { en = "Press the key: cars make way, people step back.", tr = "Tuşa basınca öndeki araç yol verir, yaya çekilir." } },
+            { id = "key", type = "choice", value = set.key, options = KEYS, label = { en = "Key", tr = "Tuş" },
+                help = { en = "The key that flashes the headlights.", tr = "Selektör tuşu." } },
+            { id = "auto", type = "toggle", value = set.auto, label = { en = "Make way by themselves", tr = "Kendiliğinden yol verme" },
+                help = { en = "Some move over when you come up fast.", tr = "Hızlı gelince selektörsüz de çekilirler." } },
+            { id = "tail", type = "toggle", value = set.tail, label = { en = "Impatient drivers behind", tr = "Arkadaki aceleci sürücü" },
+                help = { en = "Who wants to go faster flashes and honks at you.", tr = "Senden hızlı gitmek isteyen selektör ve korna yapar." } },
+            { id = "each", type = "toggle", value = set.each, label = { en = "Drivers among themselves", tr = "NPC'ler birbirine de" },
+                help = { en = "Who is stuck behind a slow car flashes and honks at it.", tr = "Yavaşa takılan NPC öndekine selektör ve korna yapar." } },
+            { id = "click", type = "toggle", value = set.click, label = { en = "Click sound", tr = "Far sesi" } },
+        } })
+end
+
+vise.events.on("nosee:hello", send_page)
+vise.events.on("nosee:set", function(v)
+    if type(v) == "table" and v.page == "flash_to_pass" and set[v.item] ~= nil and type(v.value) == type(set[v.item]) then
+        set[v.item] = v.value
+        enabled, KEY = set.on, KEYS[set.key] or KEYS[1]
+        if not set.tail then
+            tail = nil
+        end
+        pcall(vise.storage.set, "settings", set)
+    end
+end)
+
+vise.on_tick(function(dt)
+    local began = vise.perf.now_ms()
+    clock = clock + dt
+    blink_tick(dt)
+    siren_tick(dt)
+    reply_tick()
+    talk_tick()
+    yield_tick(dt)
+    scan_tick(dt)
+    upkeep()
+    local down = enabled and vise.input.is_down(KEY)
+    if down and not was_down and clock >= next_press then
+        next_press = clock + PRESS_GAP
+        flash()
+    end
+    was_down = down
+    count_cost(vise.perf.now_ms() - began)
+end)
+
+send_page()
+log("ready, key " .. KEY)
