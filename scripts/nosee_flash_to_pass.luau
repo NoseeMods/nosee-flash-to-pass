@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.4 (nosee_flash_to_pass.luau): flash the headlights with B while driving.
+-- Nosee Flash to Pass 6.5 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -26,13 +26,65 @@
 --
 -- Written in the subset shared by Luau and plain Lua, so it can be tested outside the game.
 
+---------------------------------------------------------------------------
+-- YOUR KEYS: they can be changed in Nosee Mod Menu (Flash to Pass) or here. Change the text between the quotes, save, start the game again.
+-- What was changed last counts.
+-- Keyboard and mouse: "B", "7", "F6", "DELETE", "CAPSLOCK", "LSHIFT", "NUMPAD5", "MOUSE4", ...
+-- Controller: "A" "B" "X" "Y" "LB" "RB" "LT" "RT" "LS" "RS" (the sticks pressed in) "VIEW" "DPAD_UP" "DPAD_DOWN" "DPAD_LEFT" "DPAD_RIGHT".
+-- On PlayStation A is Cross, B Circle, X Square, Y Triangle. Two together: "RB+DPAD_LEFT". No key: "NONE".
+-- The button still does what it does in the game. D-pad down only shows the HUD for a moment, so it is free for this.
+local KEY = "B"
+local CONTROLLER = "DPAD_DOWN"
+---------------------------------------------------------------------------
+
+local FIRST_KEY, FIRST_PAD = "B", "DPAD_DOWN" -- what stands above in a fresh file
+local BUTTONS = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "VIEW", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT" }
+
+-- A key as written by hand: small letters and spaces do not matter. nil when it is no text.
+local function tidy(k)
+    k = type(k) == "string" and string.upper((string.gsub(k, "%s", ""))) or ""
+    return k ~= "" and k or nil
+end
+
+-- The same for the controller, or nil when it is not one or two known buttons.
+local function tidy_pad(v)
+    v = tidy(v)
+    local n = 0
+    for b in string.gmatch(v or "", "[^+]+") do
+        local known = v == "NONE"
+        for _, name in ipairs(BUTTONS) do
+            known = known or name == b
+        end
+        n = known and n + 1 or 9
+    end
+    return (n == 1 or n == 2) and v or nil
+end
+
+local function pad_down(v)
+    if v == "NONE" then
+        return false
+    end
+    for b in string.gmatch(v, "[^+]+") do
+        local ok, on = pcall(vise.input.pad_is_down, b)
+        if not ok or on ~= true then
+            return false
+        end
+    end
+    return true
+end
+
+KEY = tidy(KEY) or FIRST_KEY
+CONTROLLER = tidy_pad(CONTROLLER) or FIRST_PAD
+
 -- Every setting: what it is without Nosee Mod Menu, and how the menu shows it. `page` is the part of the menu it is on.
--- `needs` is the setting that switches it off as well. To change one by hand, change its `value`. Key names are those of VISE: "B", "F6", "CAPSLOCK", "MOUSE5", ...
+-- `needs` is the setting that switches it off as well. To change one by hand, change its `value`.
 local SETTINGS = {
     { id = "on", type = "toggle", value = true, label = { en = "Headlight flash", tr = "Selektör" },
         help = { en = "Press the key: cars make way, people step back.", tr = "Tuşa basınca öndeki araç yol verir, yaya çekilir." } },
-    { id = "key", type = "key", value = "B", label = { en = "Key", tr = "Tuş" },
+    { id = "key", type = "key", value = KEY, label = { en = "Key", tr = "Tuş" },
         help = { en = "Press Enter, then the key you want to flash with.", tr = "Enter'a bas, sonra selektör için istediğin tuşa bas." } },
+    { id = "pad", type = "pad", value = CONTROLLER, label = { en = "Controller button", tr = "Kumanda tuşu" },
+        help = { en = "Select it, then hold one or two controller buttons and let go.", tr = "Seç, sonra kumandada bir ya da iki tuşu basılı tutup bırak." } },
 
     { page = "way", id = "way", type = "toggle", value = true, label = { en = "Cars make way", tr = "Araçlar yol verir" },
         help = { en = "Off: nobody moves over for you, flash or no flash.", tr = "Kapalı: selektör yapsan da kimse çekilmez." } },
@@ -180,6 +232,7 @@ local flashed = {} -- ped -> { n, last, answers, next_at, ready }
 local talks = {} -- running answers
 local tempers = {} -- driver -> what they are like, and since when
 local was_down = false
+local pad_was, pad_wait = false, 0
 local said = {}
 
 -- Settings, kept between sessions.
@@ -191,7 +244,7 @@ local function fits(d, v)
         return false
     end
     return d.type == "slider" and v >= d.min and v <= d.max or d.type == "choice" and d.options[v] ~= nil or d.type == "toggle"
-        or d.type == "key" and v ~= ""
+        or d.type == "key" and v ~= "" or d.type == "pad" and tidy_pad(v) ~= nil
 end
 
 local act = {} -- toggle id -> it is on, and so is what it needs
@@ -222,6 +275,15 @@ do
             set[d.id] = v[d.id]
         end
     end
+    -- A key changed in this file since the last time counts more than the one kept.
+    if (v.file_key or FIRST_KEY) ~= KEY then
+        set.key = KEY
+    end
+    if (v.file_pad or FIRST_PAD) ~= CONTROLLER then
+        set.pad = CONTROLLER
+    end
+    set.file_key, set.file_pad = KEY, CONTROLLER
+    pcall(vise.storage.set, "settings", set)
     apply_settings()
 end
 
@@ -2015,7 +2077,7 @@ local function upkeep()
     end
 end
 
-local PAGE, VERSION = "flash_to_pass", "6.4"
+local PAGE, VERSION = "flash_to_pass", "6.5"
 
 local function send_pages()
     local function items_of(part)
@@ -2078,7 +2140,21 @@ vise.on_tick(function(dt)
     yield_tick(dt)
     scan_tick(dt)
     upkeep()
-    local down = enabled and vise.input.is_down(set.key)
+    local down = false
+    if enabled then
+        local ok, on = pcall(vise.input.is_down, set.key)
+        down = ok and on == true
+        -- The controller waits two frames: the button may be one half of a pair that opens the menu.
+        local now = pad_down(set.pad)
+        if now and not pad_was then
+            pad_wait = 3
+        end
+        pad_was = now
+        if pad_wait > 0 then
+            pad_wait = pad_wait - 1
+            down = down or pad_wait == 0
+        end
+    end
     if down and not was_down and not menu_open and clock >= next_press then
         next_press = clock + PRESS_GAP
         flash()
@@ -2088,4 +2164,4 @@ vise.on_tick(function(dt)
 end)
 
 send_pages()
-log("ready, " .. VERSION .. ", key " .. set.key)
+log("ready, " .. VERSION .. ", key " .. set.key .. ", controller " .. set.pad)

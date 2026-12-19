@@ -6,7 +6,7 @@
 A GTA VI mod that gives the fast lane some manners.</p>
 
 <p align="center">
-<img alt="Version 6.4" src="https://img.shields.io/badge/version-6.4-e286d2?style=for-the-badge">
+<img alt="Version 6.5" src="https://img.shields.io/badge/version-6.5-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
 <img alt="Single player" src="https://img.shields.io/badge/single_player-only-32194c?style=for-the-badge">
@@ -22,7 +22,7 @@ A GTA VI mod that gives the fast lane some manners.</p>
 
 ---
 
-Stuck behind a slow car in the left lane? Press **B**. Your headlights flash, the driver ahead notices, finds a gap on the right and lets you by. Not everyone is that polite.
+Stuck behind a slow car in the left lane? Press **B**, or **D-pad down** on a controller. Your headlights flash, the driver ahead notices, finds a gap on the right and lets you by. Not everyone is that polite.
 
 [![Watch the video on YouTube](assets/video.jpg)](https://youtu.be/2olDespTWtw)
 
@@ -73,7 +73,7 @@ Stuck behind a slow car in the left lane? Press **B**. Your headlights flash, th
 2. Close the game.
 3. Download the zip from [Releases](../../releases/latest).
 4. Copy the `scripts` and `plugins` folders into the folder where VISE is installed.
-5. Start the game, get into a car and press **B**.
+5. Start the game, get into a car and press **B** (controller: D-pad down).
 
 ```text
 your VISE folder
@@ -89,11 +89,11 @@ your VISE folder
 
 ## Settings
 
-The mod works right away. To set it up in detail, install **[Nosee Mod Menu](https://github.com/NoseeMods/nosee-mod-menu)** ([download](https://github.com/NoseeMods/nosee-mod-menu/releases/latest)) and press **Delete** in the game. It has 36 settings for this mod:
+The mod works right away. To set it up in detail, install **[Nosee Mod Menu](https://github.com/NoseeMods/nosee-mod-menu)** ([download](https://github.com/NoseeMods/nosee-mod-menu/releases/latest)) and press **Delete** in the game. It has 37 settings for this mod:
 
 | Page | What you can set |
 |---|---|
-| Flash to Pass | On or off, any key you like, reset to defaults |
+| Flash to Pass | On or off, any key or controller button you like, reset to defaults |
 | Making way | With or without a flash, from which speed, how far ahead, how many cars, how fast they change lanes |
 | Drivers | Sports cars, stubborn and angry drivers, how long they race, whether drivers flash at each other |
 | Behind you | Who flashes at you, how patient they are, horn and shouting |
@@ -103,7 +103,16 @@ The mod works right away. To set it up in detail, install **[Nosee Mod Menu](htt
 
 Every part has its own switch, so you can turn off what you do not want: cars making way, racing drivers, drivers behind you, the police or the people on foot.
 
-Without the menu you can change the key by hand: open `scripts\nosee_flash_to_pass.luau`, find the line with `id = "key"` and change the letter in `value = "B"`.
+### Change the keys without the menu
+
+Open `scripts\nosee_flash_to_pass.luau` in Notepad, find **YOUR KEYS** at the top, change the text between the quotes, save and restart the game:
+
+```lua
+local KEY = "B"
+local CONTROLLER = "DPAD_DOWN"
+```
+
+Two buttons together work too, for example `"LB+DPAD_DOWN"`. All names are listed right above those lines. The button also keeps its normal job in the game; D-pad down only shows the HUD for a moment.
 
 ## FAQ
 
