@@ -5,6 +5,8 @@
 <p align="center"><b>Flash your headlights. Traffic reacts.</b><br>
 A GTA VI mod that gives the fast lane some manners.</p>
 
+<p align="center"><b>Available for both VISE and ViceHook.</b> Each has its own zip in <a href="../../releases/latest">Releases</a>.</p>
+
 <p align="center">
 <img alt="Version 6.7" src="https://img.shields.io/badge/version-6.7-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
