@@ -6,9 +6,10 @@
 A GTA VI mod that gives the fast lane some manners.</p>
 
 <p align="center">
-<img alt="Version 6.6" src="https://img.shields.io/badge/version-6.6-e286d2?style=for-the-badge">
+<img alt="Version 6.7" src="https://img.shields.io/badge/version-6.7-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
+<img alt="ViceHook 0.28.1" src="https://img.shields.io/badge/ViceHook-0.28.1-6a3d9a?style=for-the-badge">
 <img alt="Single player" src="https://img.shields.io/badge/single_player-only-32194c?style=for-the-badge">
 </p>
 
@@ -62,18 +63,24 @@ Stuck behind a slow car in the left lane? Press **B**, or **D-pad down** on a co
 
 ## Requirements
 
+Install **one** of these two loaders:
+
 | | Version | |
 |---|---|---|
 | GTA VI | **1.0.2.1** | The plugin uses memory addresses of this version. On any other version it does not work. |
-| [VISE](https://github.com/letilav0/VISE) | **0.6.2** | Runs the script and the plugin. |
+| [VISE](https://github.com/letilav0/VISE) | **0.6.2** | Take the zip that ends in `-VISE`. |
+| [ViceHook](https://github.com/0x000NULL/vicehook) | **0.28.1** or newer | Take the zip that ends in `-ViceHook`. |
 
 ## Installation
 
+Take the zip for the loader you use from [Releases](../../releases/latest). Do not install both versions at the same time.
+
+### With VISE
+
 1. Install VISE.
 2. Close the game.
-3. Download the zip from [Releases](../../releases/latest).
-4. Copy the `scripts` and `plugins` folders into the folder where VISE is installed.
-5. Start the game, get into a car and press **B** (controller: D-pad down).
+3. Copy the `scripts` and `plugins` folders of the `-VISE` zip into the folder where VISE is installed.
+4. Start the game, get into a car and press **B** (controller: D-pad down).
 
 ```text
 your VISE folder
@@ -84,6 +91,25 @@ your VISE folder
    └─ nosee_flash_to_pass
       └─ click.wav
 ```
+
+### With ViceHook
+
+1. Install ViceHook.
+2. Close the game.
+3. Open the `mods` folder where `ViceHook.dll` is. `ViceLuau.asi` must be there too. If it is not, copy it from the `bin` folder of the ViceHook zip.
+4. Copy `nosee_flash_to_pass.asi` and the `scripts` folder of the `-ViceHook` zip into that `mods` folder.
+5. Start the game, get into a car and press **B** (controller: D-pad down).
+
+```text
+mods
+├─ nosee_flash_to_pass.asi
+└─ scripts
+   ├─ nosee_flash_to_pass.luau
+   └─ nosee_flash_to_pass
+      └─ click.wav
+```
+
+With ViceHook, mouse buttons cannot be used as keys.
 
 **Uninstall:** close the game and delete these files.
 
@@ -109,7 +135,7 @@ Xbox and PlayStation controllers work without any setup: plug it in and play. If
 
 ### Change the keys without the menu
 
-Open `scripts\nosee_flash_to_pass.luau` in Notepad, find **YOUR KEYS** at the top, change the text between the quotes, save and restart the game:
+Open `scripts\nosee_flash_to_pass.luau` (on ViceHook it is in the `mods` folder) in Notepad, find **YOUR KEYS** at the top, change the text between the quotes, save and restart the game:
 
 ```lua
 local KEY = "B"
@@ -130,10 +156,10 @@ In our test drives the script took about 0.05 to 0.2 ms per frame.
 It had no gap on the right, it was standing still, or it belongs to a mission. Mission cars are never moved.
 
 **Cars flash back but never change lanes.**
-Check that `nosee_flash_to_pass.asi` is in `plugins` and that your game is version 1.0.2.1.
+Check that `nosee_flash_to_pass.asi` is in `plugins` (ViceHook: in `mods`) and that your game is version 1.0.2.1.
 
 **Found a bug?**
-Open an [issue](../../issues) with your game version, your VISE version and the `[flash_to_pass]` lines from `vise.log`.
+Open an [issue](../../issues) with your game version, your VISE or ViceHook version and the `[flash_to_pass]` lines from `vise.log` or `ViceHook.log`.
 
 ## For developers
 

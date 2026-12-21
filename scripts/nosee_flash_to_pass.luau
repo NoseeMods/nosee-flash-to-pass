@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.6 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
+-- Nosee Flash to Pass 6.7 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -90,6 +90,27 @@ for i = 0, 9 do
     KEYBOARD[#KEYBOARD + 1] = tostring(i)
     KEYBOARD[#KEYBOARD + 1] = "NUMPAD" .. i
 end
+-- ViceHook knows these keys by their number only (VISE knows both).
+local CODES = { CAPSLOCK = 0x14, PAUSE = 0x13, LSHIFT = 0xA0, RSHIFT = 0xA1, LCTRL = 0xA2, RCTRL = 0xA3, LALT = 0xA4, RALT = 0xA5,
+    SEMICOLON = 0xBA, EQUALS = 0xBB, COMMA = 0xBC, MINUS = 0xBD, PERIOD = 0xBE, SLASH = 0xBF, GRAVE = 0xC0, LBRACKET = 0xDB,
+    BACKSLASH = 0xDC, RBRACKET = 0xDD, APOSTROPHE = 0xDE }
+
+local EITHER = { LSHIFT = 0x10, RSHIFT = 0x10, LCTRL = 0x11, RCTRL = 0x11, LALT = 0x12, RALT = 0x12 } -- it does not say the side
+
+local function key_down(k)
+    local ok, on = pcall(vise.input.is_down, k)
+    if ok and on == true then
+        return true
+    end
+    if CODES[k] ~= nil then
+        ok, on = pcall(vise.input.is_down, CODES[k])
+        if EITHER[k] ~= nil and not (ok and on == true) then
+            ok, on = pcall(vise.input.is_down, EITHER[k])
+        end
+    end
+    return ok and on == true
+end
+
 local pad_frame = 0 -- counts the ticks
 local pad_on = {} -- button -> { the last tick its control was on, whether it is the controller }
 
@@ -116,8 +137,7 @@ local function button_down(b)
         was = { pad_frame, true }
         pad_on[b] = was
         for _, k in ipairs(KEYBOARD) do
-            local fine, key = pcall(vise.input.is_down, k)
-            if fine and key == true then
+            if key_down(k) then
                 was[2] = false
                 break
             end
@@ -357,13 +377,33 @@ local function log(s)
     vise.log("[flash_to_pass] " .. s)
 end
 
+-- ViceHook has these natives without a name. They are asked by name first, as VISE knows them.
+local BY_HASH = {
+    ["ANIMSCENE::_IS_CUTSCENE_PLAYING"] = "0x5729033625EDA6F2",
+    ["ENTITY::GET_ENTITY_VELOCITY"] = "0x27306B56B7FA2D4E",
+    ["PED::_IS_PED_A_COP"] = "0xCC532654BF7AE433",
+    ["VEHICLE::GET_VEHICLE_CLASS"] = "0xB9A1D69F41F0839E",
+    ["VEHICLE::GET_VEHICLE_DIRT_LEVEL"] = "0x08DEC77710F86AAA",
+    ["VEHICLE::_GET_LIGHTS_STATE"] = "0x67AB7A0838693A63",
+    ["VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE"] = "0x1A222320871FDED3",
+    ["VEHICLE::_PLAY_VEHICLE_HORN_FOR_DURATION"] = "0x73018455AC002583",
+    ["VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE"] = "0x23E82748BCEE97B8",
+    ["VEHICLE::_SET_LIGHTS_STATE"] = "0x322DBCF7D628E999",
+    ["VEHICLE::_SET_LIGHTS_TO_CONTROL_INPUT_STATE"] = "0xE4DD7ADCA161102B",
+}
+local id = {} -- name -> what it is called by here
+
 -- The native's results, or nil when the call failed.
 local broken = false -- a fault inside the game: nothing more is called until the script starts anew
 local function call(name, sig, ...)
     if broken then
         return nil
     end
-    local ok, a, b, c = pcall(vise.native.call, name, sig, ...)
+    local ok, a, b, c = pcall(vise.native.call, id[name] or name, sig, ...)
+    if not ok and id[name] == nil and BY_HASH[name] ~= nil and tostring(a):find("no native", 1, true) ~= nil then
+        id[name] = BY_HASH[name]
+        ok, a, b, c = pcall(vise.native.call, id[name], sig, ...)
+    end
     if not ok then
         if not said[name] then
             said[name] = true
@@ -2143,7 +2183,7 @@ local function upkeep()
     end
 end
 
-local PAGE, VERSION = "flash_to_pass", "6.6"
+local PAGE, VERSION = "flash_to_pass", "6.7"
 
 local function send_pages()
     local function items_of(part)
@@ -2209,8 +2249,7 @@ vise.on_tick(function(dt)
     upkeep()
     local down = false
     if enabled then
-        local ok, on = pcall(vise.input.is_down, set.key)
-        down = ok and on == true
+        down = key_down(set.key)
         -- The controller waits two frames: the button may be one half of a pair that opens the menu.
         local now = pad_down(set.pad)
         if now and not pad_was then
