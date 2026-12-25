@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.8 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
+-- Nosee Flash to Pass 6.9 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -7,6 +7,7 @@
 -- * The faster you come, the farther ahead you are noticed. Above 72 km/h some move over without being flashed at.
 -- * A driver behind you who wants to go clearly faster than you flashes, then honks, then says something. Nobody does
 --   when you are stuck behind someone yourself. Once you make room they pass.
+-- * No flash while the phone is out, or in a mod shop or showroom: the same button scrolls there.
 -- * The headlight stalk clicks (our own sound file: the name of the game's is not known).
 -- * People on the road ahead step back to the nearer side.
 -- * Flash the same person three times and they answer with the game's own lines: they like it, snub you or get
@@ -2085,12 +2086,54 @@ local function yield_tick(dt)
     end
 end
 
+-- The phone. VISE tells whether it is out; on ViceHook plugins\nosee_flash_to_pass.asi asks. When neither can, the game
+-- is asked whether the player is busy with it.
+local told_phone = { open = false, left = 0 } -- left: ticks it still counts, it is said again every second
+vise.events.on("nosee_flash:phone", function(e)
+    if type(e) == "table" then
+        told_phone.open, told_phone.left = e.open == true, 600
+    end
+end)
+local function phone_out(ped)
+    if told_phone.left > 0 then
+        return told_phone.open
+    end
+    local g = vise.gameui
+    local p = type(g) == "table" and g.phone or nil
+    if type(p) == "table" and type(p.is_open) == "function" then
+        local ok, open, why = pcall(p.is_open)
+        if ok and type(open) == "boolean" and why == nil then -- a loader without it says why
+            return open
+        end
+    end
+    return call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h->b", ped) == true
+end
+
+-- A mod shop, a showroom, a garage: the car stands still inside a building, or a camera of the shop looks at it. That
+-- camera also shows how the car rolls in and out.
+local function in_shop(me)
+    local room = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", me.ped)
+    local inside, still = type(room) == "number" and room ~= 0 and room ~= -1, me.v <= 0.5
+    if inside and still then
+        return true
+    end
+    return (inside or still) and call("CAMERA::IS_GAMEPLAY_CAM_RENDERING", "->b") == false and call("CAMERA::IS_CINEMATIC_CAM_RENDERING", "->b") == false
+end
+
 local function flash()
     if call("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b") == true then
         return
     end
     local me = my_car()
     if me == nil then
+        return
+    end
+    local why = phone_out(me.ped) and "the phone is out" or in_shop(me) and "in a shop or garage" or nil
+    if why ~= nil then
+        if not said[why] then
+            said[why] = true
+            log("no flash: " .. why)
+        end
         return
     end
     blink_start(me.h, YOURS)
@@ -2196,7 +2239,7 @@ local function upkeep()
     end
 end
 
-local PAGE, VERSION = "flash_to_pass", "6.8"
+local PAGE, VERSION = "flash_to_pass", "6.9"
 
 local function send_pages()
     local function items_of(part)
@@ -2254,6 +2297,7 @@ vise.on_tick(function(dt)
     clock = clock + dt
     pad_frame = pad_frame + 1
     own.left = own.left - 1
+    told_phone.left = told_phone.left - 1
     blink_tick(dt)
     siren_tick(dt)
     reply_tick()

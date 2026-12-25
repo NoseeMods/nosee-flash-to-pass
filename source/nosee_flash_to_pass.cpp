@@ -12,6 +12,7 @@
 //   out: "nosee_flash:lane_info" {"k":...,"s":0,"l":lane before,"n":lanes there,"m":metres that lane goes on}  "s": 0 done, 10 it was doing that by
 //                           itself and now stays there, 6 its list does not match, 7 busy changing lanes, 8 no such lane for that long,
 //                           9 another kind of route, 1 2 3 5 as below
+//   out: "nosee_flash:phone"    {"open":true}   whether the phone is out, on ViceHook
 //   out: "nosee_flash:pad"      {"b":buttons,"k":kind}   the controller buttons that are down, read by kolver.h
 //   in:  "nosee_flash:scan"       "x y z half"   where you are: every vehicle within 280 m, with the half-loaded and parked ones when half is 1
 //   out: "nosee_flash:scan_info" {"c":"h0 h1 h2 h3 x y;...","o":"slot x y z;..."}  c: cars that drive in traffic, o: the others. The game's
@@ -648,12 +649,38 @@ void VISE_CALL on_lane(void*, vise_str_view_t, vise_str_view_t payload)
 
 namespace {
 vise_handle_t g_tick{};
-void VISE_CALL on_tick(void*, double) { kolver::tick(g_host, "nosee_flash:pad"); }
+// ViceHook alone: whether the phone is out. The first question starts ViceHook's looking. VISE tells the script itself.
+void tell_phone()
+{
+    using Ask = BOOL (*)();
+    static Ask ask = nullptr;
+    static bool looked = false, was = false;
+    static ULONGLONG at = 0;
+    if (!looked) {
+        looked = true;
+        if (!GetModuleHandleW(L"vise_core.dll")) // it may bring a ViceHook.dll of its own
+            if (const HMODULE m = GetModuleHandleW(L"ViceHook.dll")) ask = reinterpret_cast<Ask>(GetProcAddress(m, "phoneScreenOpen"));
+    }
+    if (!ask) return;
+    const bool open = ask() != FALSE;
+    const ULONGLONG t = GetTickCount64();
+    if (open == was && at && t - at < 1000) return;
+    was = open, at = t;
+    static constexpr char kName[] = "nosee_flash:phone";
+    const char* j = open ? "{\"open\":true}" : "{\"open\":false}";
+    g_host->emit_event(g_host->ctx, vise_str_view_t{kName, sizeof(kName) - 1}, vise_str_view_t{j, std::strlen(j)}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+}
+
+void VISE_CALL on_tick(void*, double)
+{
+    kolver::tick(g_host, "nosee_flash:pad");
+    tell_phone();
+}
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
-    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.3.0", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
+    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.4.0", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
     if (!host || !info || !vise_host_compatible(host))
         return VISE_ERR_ABI_MISMATCH;
     info->size = sizeof(vise_plugin_info_v1);

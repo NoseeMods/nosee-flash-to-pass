@@ -6,7 +6,7 @@
 A GTA VI mod that gives the fast lane some manners.</p>
 
 <p align="center">
-<img alt="Version 6.8" src="https://img.shields.io/badge/version-6.8-e286d2?style=for-the-badge">
+<img alt="Version 6.9" src="https://img.shields.io/badge/version-6.9-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
 <img alt="ViceHook 0.28.1" src="https://img.shields.io/badge/ViceHook-0.28.1-6a3d9a?style=for-the-badge">
