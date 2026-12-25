@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.7 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
+-- Nosee Flash to Pass 6.8 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -119,9 +119,22 @@ local function control_on(h)
     return ok and on == true
 end
 
+-- plugins\nosee_flash_to_pass.asi reads controllers itself as well and sends the buttons that are down, one bit for each.
+local BITS = { A = 1, B = 2, X = 4, Y = 8, LB = 16, RB = 32, LS = 64, RS = 128, DPAD_UP = 256, DPAD_DOWN = 512, DPAD_LEFT = 1024, DPAD_RIGHT = 2048,
+    LT = 4096, RT = 8192, VIEW = 16384 }
+local own = { b = 0, k = 0, left = 0 } -- k: 1 Xbox, 2 PlayStation; left: ticks it still counts, it is said again twice a second
+vise.events.on("nosee_flash:pad", function(e)
+    if type(e) == "table" then
+        own.b, own.k, own.left = tonumber(e.b) or 0, tonumber(e.k) or 0, 600
+    end
+end)
+local function own_down(b)
+    return own.left > 0 and BITS[b] ~= nil and math.floor(own.b / BITS[b]) % 2 == 1
+end
+
 local function button_down(b)
     local ok, on = pcall(vise.input.pad_is_down, b)
-    if ok and on == true then
+    if ok and on == true or own_down(b) then
         return true
     end
     on = false
@@ -2183,7 +2196,7 @@ local function upkeep()
     end
 end
 
-local PAGE, VERSION = "flash_to_pass", "6.7"
+local PAGE, VERSION = "flash_to_pass", "6.8"
 
 local function send_pages()
     local function items_of(part)
@@ -2240,6 +2253,7 @@ vise.on_tick(function(dt)
     local began = vise.perf.now_ms()
     clock = clock + dt
     pad_frame = pad_frame + 1
+    own.left = own.left - 1
     blink_tick(dt)
     siren_tick(dt)
     reply_tick()

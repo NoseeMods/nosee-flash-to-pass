@@ -6,7 +6,7 @@
 A GTA VI mod that gives the fast lane some manners.</p>
 
 <p align="center">
-<img alt="Version 6.7" src="https://img.shields.io/badge/version-6.7-e286d2?style=for-the-badge">
+<img alt="Version 6.8" src="https://img.shields.io/badge/version-6.8-e286d2?style=for-the-badge">
 <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA_VI-1.0.2.1-9058c0?style=for-the-badge">
 <img alt="VISE 0.6.2" src="https://img.shields.io/badge/VISE-0.6.2-6a3d9a?style=for-the-badge">
 <img alt="ViceHook 0.28.1" src="https://img.shields.io/badge/ViceHook-0.28.1-6a3d9a?style=for-the-badge">
@@ -133,7 +133,7 @@ Every part has its own switch, so you can turn off what you do not want: cars ma
 
 ### Controllers
 
-Xbox and PlayStation controllers work without any setup: plug it in and play. If the game reads your controller, so does the mod. On PlayStation the names are A = Cross, B = Circle, X = Square, Y = Triangle, LB / RB = L1 / R1, LT / RT = L2 / R2, LS / RS = L3 / R3.
+Xbox and PlayStation controllers work without any setup: plug it in and play. The mod reads them itself (DualSense and DualShock 4 by cable or Bluetooth too), so it does not depend on the launcher or the mod loader seeing the controller. On PlayStation the names are A = Cross, B = Circle, X = Square, Y = Triangle, LB / RB = L1 / R1, LT / RT = L2 / R2, LS / RS = L3 / R3.
 
 ### Change the keys without the menu
 

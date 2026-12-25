@@ -12,6 +12,7 @@
 //   out: "nosee_flash:lane_info" {"k":...,"s":0,"l":lane before,"n":lanes there,"m":metres that lane goes on}  "s": 0 done, 10 it was doing that by
 //                           itself and now stays there, 6 its list does not match, 7 busy changing lanes, 8 no such lane for that long,
 //                           9 another kind of route, 1 2 3 5 as below
+//   out: "nosee_flash:pad"      {"b":buttons,"k":kind}   the controller buttons that are down, read by kolver.h
 //   in:  "nosee_flash:scan"       "x y z half"   where you are: every vehicle within 280 m, with the half-loaded and parked ones when half is 1
 //   out: "nosee_flash:scan_info" {"c":"h0 h1 h2 h3 x y;...","o":"slot x y z;..."}  c: cars that drive in traffic, o: the others. The game's
 //                           own functions fault on those, so no handle is made for them.
@@ -36,6 +37,7 @@
 #include <windows.h>
 
 #include <vise.h>
+#include "kolver.h"
 
 #include <cmath>
 #include <cstddef>
@@ -644,9 +646,14 @@ void VISE_CALL on_lane(void*, vise_str_view_t, vise_str_view_t payload)
 
 } // namespace
 
+namespace {
+vise_handle_t g_tick{};
+void VISE_CALL on_tick(void*, double) { kolver::tick(g_host, "nosee_flash:pad"); }
+} // namespace
+
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
-    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.2.0", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
+    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.3.0", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
     if (!host || !info || !vise_host_compatible(host))
         return VISE_ERR_ABI_MISMATCH;
     info->size = sizeof(vise_plugin_info_v1);
@@ -677,12 +684,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     host->subscribe_event(host->ctx, vise_str_view_t{kAsk, sizeof(kAsk) - 1}, &on_ask, nullptr, &g_sub);
     host->subscribe_event(host->ctx, vise_str_view_t{kScan, sizeof(kScan) - 1}, &on_scan, nullptr, &g_sub2);
     host->subscribe_event(host->ctx, vise_str_view_t{kLane, sizeof(kLane) - 1}, &on_lane, nullptr, &g_sub3);
+    if (host->register_tick)
+        host->register_tick(host->ctx, &on_tick, nullptr, &g_tick);
     log_line(VISE_LOG_INFO, "nosee_flash_to_pass: ready");
     return VISE_OK;
 }
 
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
 {
+    if (host && vise_handle_valid(g_tick) && host->unregister_tick)
+        host->unregister_tick(host->ctx, g_tick);
+    kolver::stop();
     if (host && vise_handle_valid(g_sub))
         host->unsubscribe_event(host->ctx, g_sub);
     if (host && vise_handle_valid(g_sub2))
