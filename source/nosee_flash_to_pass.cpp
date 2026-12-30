@@ -649,6 +649,26 @@ void VISE_CALL on_lane(void*, vise_str_view_t, vise_str_view_t payload)
 
 namespace {
 vise_handle_t g_tick{};
+// One copy of this in a game: with VISE and ViceHook both there it may be loaded twice, and both would steer. The mark goes with the copy that has it.
+HANDLE g_only = nullptr;
+bool alone()
+{
+    wchar_t n[64];
+    swprintf_s(n, L"Local\\nosee_flash_to_pass_%lu", GetCurrentProcessId());
+    g_only = CreateMutexW(nullptr, FALSE, n);
+    if (!g_only || GetLastError() != ERROR_ALREADY_EXISTS) return true;
+    CloseHandle(g_only), g_only = nullptr;
+    return false;
+}
+// The ViceHook that loaded us, by where its functions are: VISE may bring a ViceHook.dll of its own, and both may be there.
+HMODULE vicehook()
+{
+    HMODULE m = nullptr;
+    const auto f = reinterpret_cast<LPCWSTR>(reinterpret_cast<uintptr_t>(g_host->register_tick));
+    if (f && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, f, &m) && m &&
+        GetProcAddress(m, "scriptRegisterAdditionalThread")) return m;
+    return GetModuleHandleW(L"vise_core.dll") ? nullptr : GetModuleHandleW(L"ViceHook.dll");
+}
 // ViceHook alone: whether the phone is out. The first question starts ViceHook's looking. VISE tells the script itself.
 void tell_phone()
 {
@@ -658,8 +678,7 @@ void tell_phone()
     static ULONGLONG at = 0;
     if (!looked) {
         looked = true;
-        if (!GetModuleHandleW(L"vise_core.dll")) // it may bring a ViceHook.dll of its own
-            if (const HMODULE m = GetModuleHandleW(L"ViceHook.dll")) ask = reinterpret_cast<Ask>(GetProcAddress(m, "phoneScreenOpen"));
+        if (const HMODULE m = vicehook()) ask = reinterpret_cast<Ask>(GetProcAddress(m, "phoneScreenOpen"));
     }
     if (!ask) return;
     const bool open = ask() != FALSE;
@@ -680,7 +699,7 @@ void VISE_CALL on_tick(void*, double)
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
-    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.4.0", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
+    static const char kName[] = "nosee_flash_to_pass", kVersion[] = "2.4.1", kAuthor[] = "Nosee", kAsk[] = "nosee_flash:route", kScan[] = "nosee_flash:scan", kLane[] = "nosee_flash:lane";
     if (!host || !info || !vise_host_compatible(host))
         return VISE_ERR_ABI_MISMATCH;
     info->size = sizeof(vise_plugin_info_v1);
@@ -708,6 +727,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             return VISE_ERR_NOT_SUPPORTED;
         }
     }
+    if (!alone()) {
+        log_line(VISE_LOG_WARN, "nosee_flash_to_pass: another copy runs already, this one stays off: keep the mod in one place only");
+        return VISE_ERR_NOT_SUPPORTED;
+    }
     host->subscribe_event(host->ctx, vise_str_view_t{kAsk, sizeof(kAsk) - 1}, &on_ask, nullptr, &g_sub);
     host->subscribe_event(host->ctx, vise_str_view_t{kScan, sizeof(kScan) - 1}, &on_scan, nullptr, &g_sub2);
     host->subscribe_event(host->ctx, vise_str_view_t{kLane, sizeof(kLane) - 1}, &on_lane, nullptr, &g_sub3);
@@ -728,5 +751,6 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         host->unsubscribe_event(host->ctx, g_sub2);
     if (host && vise_handle_valid(g_sub3))
         host->unsubscribe_event(host->ctx, g_sub3);
+    if (g_only) CloseHandle(g_only), g_only = nullptr;
     g_host = nullptr;
 }

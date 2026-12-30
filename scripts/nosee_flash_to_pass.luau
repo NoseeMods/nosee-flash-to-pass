@@ -1,4 +1,4 @@
--- Nosee Flash to Pass 6.9 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
+-- Nosee Flash to Pass 6.10 (nosee_flash_to_pass.luau): flash the headlights with B, or D-pad down on a controller, while driving.
 --
 -- * The car ahead in your lane moves over without stopping and without leaving its route; if the lane beside it is
 --   taken it speeds up, passes the car there and takes the first gap, and with no such lane it keeps a little to the right.
@@ -363,6 +363,13 @@ local function apply_settings()
     end
 end
 
+local function keep_settings() -- the loader answers false when it did not keep them (its file is full or cannot be written)
+    local ok, done = pcall(vise.storage.set, "settings", set)
+    if not ok or done == false then
+        vise.log("[flash_to_pass] settings could not be saved: " .. tostring(done))
+    end
+end
+
 do
     local ok, v = pcall(vise.storage.get, "settings")
     v = ok and type(v) == "table" and v or {}
@@ -383,7 +390,7 @@ do
         set.pad = CONTROLLER
     end
     set.file_key, set.file_pad = KEY, CONTROLLER
-    pcall(vise.storage.set, "settings", set)
+    keep_settings()
     apply_settings()
 end
 
@@ -394,7 +401,10 @@ end
 -- ViceHook has these natives without a name. They are asked by name first, as VISE knows them.
 local BY_HASH = {
     ["ANIMSCENE::_IS_CUTSCENE_PLAYING"] = "0x5729033625EDA6F2",
+    ["CAMERA::IS_CINEMATIC_CAM_RENDERING"] = "0xCE552407408387F8",
+    ["CAMERA::IS_GAMEPLAY_CAM_RENDERING"] = "0xB7CB1BED799F158E",
     ["ENTITY::GET_ENTITY_VELOCITY"] = "0x27306B56B7FA2D4E",
+    ["PATH::IS_POINT_ON_ROAD"] = "0x03AC94F6EDA40B54",
     ["PED::_IS_PED_A_COP"] = "0xCC532654BF7AE433",
     ["VEHICLE::GET_VEHICLE_CLASS"] = "0xB9A1D69F41F0839E",
     ["VEHICLE::GET_VEHICLE_DIRT_LEVEL"] = "0x08DEC77710F86AAA",
@@ -2106,7 +2116,7 @@ local function phone_out(ped)
             return open
         end
     end
-    return call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h->b", ped) == true
+    return call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", ped, false) == true
 end
 
 -- A mod shop, a showroom, a garage: the car stands still inside a building, or a camera of the shop looks at it. That
@@ -2239,7 +2249,7 @@ local function upkeep()
     end
 end
 
-local PAGE, VERSION = "flash_to_pass", "6.9"
+local PAGE, VERSION = "flash_to_pass", "6.10"
 
 local function send_pages()
     local function items_of(part)
@@ -2285,7 +2295,7 @@ vise.events.on("nosee:set", function(v)
     apply_settings()
     tempers = {} -- what drivers are like is rolled anew
     tail = nil
-    pcall(vise.storage.set, "settings", set)
+    keep_settings()
     if v.item == "reset" then
         log("settings: defaults")
         send_pages()
